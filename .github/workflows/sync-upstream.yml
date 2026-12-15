@@ -1,0 +1,126 @@
+name: Sync Upstream
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Weekly on Mondays at 09:00 UTC
+    - cron: "0 9 * * 1"
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    env:
+      UPSTREAM_REPO: https://github.com/gtm-week/gtm-brain.git
+      UPSTREAM_BRANCH: main
+      SYNC_BRANCH: sync/upstream
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout fork main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Configure Git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Fetch upstream main and check for new commits
+        id: fetch
+        run: |
+          git remote add upstream "$UPSTREAM_REPO" || git remote set-url upstream "$UPSTREAM_REPO"
+          git fetch upstream "$UPSTREAM_BRANCH" --no-tags
+          NEW_COUNT="$(git rev-list --count HEAD..upstream/$UPSTREAM_BRANCH)"
+          echo "new_commits=$NEW_COUNT" >> "$GITHUB_OUTPUT"
+          echo "Upstream commits ahead of main: $NEW_COUNT"
+          if [ "$NEW_COUNT" -eq 0 ]; then
+            echo "Fork main is already up to date with upstream/$UPSTREAM_BRANCH."
+            exit 0
+          fi
+          git log --oneline --no-decorate -n 20 "HEAD..upstream/$UPSTREAM_BRANCH" > /tmp/upstream-commits.txt
+
+      - name: Merge upstream into sync/upstream branch
+        if: steps.fetch.outputs.new_commits != '0'
+        id: merge
+        run: |
+          git checkout -B "$SYNC_BRANCH" origin/main
+          set +e
+          git merge --no-edit "upstream/$UPSTREAM_BRANCH"
+          MERGE_EXIT=$?
+          set -e
+          if [ "$MERGE_EXIT" -ne 0 ]; then
+            git diff --name-only --diff-filter=U > /tmp/conflict-files.txt || true
+            git merge --abort || true
+            echo "has_conflicts=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "has_conflicts=false" >> "$GITHUB_OUTPUT"
+          git push --force-with-lease origin "$SYNC_BRANCH"
+
+      - name: Open or update upstream sync PR
+        if: steps.fetch.outputs.new_commits != '0' && steps.merge.outputs.has_conflicts == 'false'
+        run: |
+          COMMITS="$(cat /tmp/upstream-commits.txt)"
+          COUNT="${{ steps.fetch.outputs.new_commits }}"
+          BODY=$(cat <<EOF
+          ## Automated Upstream Sync
+
+          Merges **$COUNT** new commit(s) from \`gtm-week/gtm-brain\` (\`main\`) into \`main\` via \`$SYNC_BRANCH\`.
+
+          ### Included Upstream Commits
+          \`\`\`text
+          $COMMITS
+          \`\`\`
+
+          ### Verification
+          - Wait for CI (\`CI\` workflow) to pass before merging.
+          - This branch never modifies \`main\` directly and uses a normal merge commit.
+          EOF
+          )
+          EXISTING_PR="$(gh pr list --base main --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr edit "$EXISTING_PR" --title "Sync upstream gtm-week/gtm-brain ($COUNT commits)" --body "$BODY"
+            echo "Updated open sync PR #$EXISTING_PR"
+          else
+            gh pr create --base main --head "$SYNC_BRANCH" --title "Sync upstream gtm-week/gtm-brain ($COUNT commits)" --body "$BODY"
+          fi
+
+      - name: Report merge conflicts cleanly
+        if: steps.fetch.outputs.new_commits != '0' && steps.merge.outputs.has_conflicts == 'true'
+        run: |
+          CONFLICTS="$(cat /tmp/conflict-files.txt 2>/dev/null || echo 'Unknown files')"
+          MSG=$(cat <<EOF
+          ## Upstream Sync Needs Manual Conflict Resolution
+
+          Automatic merge of \`gtm-week/gtm-brain\` (\`main\`) into \`main\` hit conflicts in:
+          \`\`\`text
+          $CONFLICTS
+          \`\`\`
+
+          Run locally to resolve cleanly:
+          \`\`\`bash
+          git fetch upstream main && git fetch origin main
+          git checkout -B $SYNC_BRANCH origin/main
+          git merge upstream/main
+          # resolve conflicts, verify tests, then:
+          git push -u origin $SYNC_BRANCH
+          \`\`\`
+          EOF
+          )
+          EXISTING_PR="$(gh pr list --base main --head "$SYNC_BRANCH" --state open --json number --jq '.[0].number // empty')"
+          if [ -n "$EXISTING_PR" ]; then
+            gh pr comment "$EXISTING_PR" --body "$MSG"
+          else
+            echo "$MSG" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "::warning::Upstream sync has merge conflicts; see summary for resolution steps."
+          exit 1
