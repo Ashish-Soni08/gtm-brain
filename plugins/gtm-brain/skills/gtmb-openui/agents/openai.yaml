@@ -1,0 +1,3 @@
+interface:
+  display_name: "OpenUI Interactive Workspace"
+  short_description: "Launch the live generative OpenUI workspace for GTM Brain."
