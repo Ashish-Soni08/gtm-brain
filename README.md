@@ -63,26 +63,6 @@ open the dashboard
 To define what customers get, why they choose it and how you price it, type `/gtmb-offer`.
 Chris Pawlak's interview produces a draft you can review and keep.
 
-## 5. OpenUI Interactive Workspace
-
-Run the standalone generative workspace in [frontend/openui](frontend/openui/README.md) to work
-through approvals, account briefs, deal health, base documents, and warm-network follow-ups in live
-interactive screens instead of plain chat (the existing dashboard in `frontend/dashboard/` stays
-unchanged):
-
-```bash
-# Zero-setup Demo Brain mode (no API keys required)
-npm --prefix frontend/openui install && npm --prefix frontend/openui run dev
-
-# Or connect a real local GTM Brain folder
-GTM_BRAIN_DIR=/path/to/your-brain npm --prefix frontend/openui run dev
-```
-
-Optional live LLM streaming supports OpenUI Gateway (`THESYS_API_KEY`), Nebius Token Factory
-(`NEBIUS_API_KEY`), or OpenAI (`OPENAI_API_KEY`). See [frontend/openui/.env.example](frontend/openui/.env.example),
-[frontend/openui/README.md](frontend/openui/README.md), and the `gtmb-openui` skill in
-[docs/SKILLS.md](docs/SKILLS.md) for Vercel deployment and configuration.
-
 ## More
 
 - [Everyday use, the dashboard, updating](docs/GUIDE.md)

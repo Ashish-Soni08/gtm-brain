@@ -13,6 +13,19 @@ Open the live, generative OpenUI workspace (`frontend/openui/`) against the curr
 folder so the operator can interact with approvals, account briefs, deal health, base documents,
 and warm-network follow-ups instead of reading long chat walls.
 
+This fork skill lives in `extensions/skills/gtmb-openui/` so it never collides with upstream
+`gtm-week/gtm-brain` plugin catalogs or version checks during upstream syncs.
+
+## Install or invoke in Codex, Claude Code, or Droid
+
+Copy or symlink `extensions/skills/gtmb-openui` into your workspace's `.agents/skills/` (or your
+host's user skills directory), or reference it directly when working inside this repository:
+
+```bash
+mkdir -p .agents/skills
+ln -sfn "$(pwd)/extensions/skills/gtmb-openui" .agents/skills/gtmb-openui
+```
+
 ## Step 1: check the folder
 
 Resolve the absolute path of the active GTM Brain folder (the directory holding
@@ -49,4 +62,5 @@ live LLM generation for open-ended GTM questions, export one of:
 
 - Never edit existing JSONL memory lines in place; workspace mutations append new validated records
   (with `retracts` when answering open questions) or update base documents with preserved frontmatter.
-- Keep `frontend/dashboard/` untouched; the OpenUI workspace runs alongside the existing dashboard.
+- Keep `frontend/dashboard/` and `plugins/gtm-brain/` untouched; the OpenUI workspace and this skill
+  run strictly from fork-owned directories (`frontend/openui/` and `extensions/`).

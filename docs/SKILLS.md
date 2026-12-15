@@ -1,6 +1,6 @@
 # The shipped skills
 
-Thirty-five skills ship with GTM Brain. A skill is one sitting of work you start in a Codex chat
+Thirty-four skills ship with GTM Brain. A skill is one sitting of work you start in a Codex chat
 opened in the brain's folder: type its command, `/gtmb-<name>`, or say the sentence beside it.
 For the difference from a workflow, your own skill and an interaction see
 [How GTM Brain works: Skills, projects and interactions](HOW-IT-WORKS.md#skills-projects-and-interactions).
@@ -73,7 +73,6 @@ in full before every email, plan and page; the other five produce work from thos
 | `/gtmb-project` | Create a project (a folder plus a tag on notes) in the brain, or link a folder where it already lives. | "create a project for the Berlin event", "link this folder" |
 | `/gtmb-add-section` | Add a reusable section to the website design system. | "add a comparison table to our sections" |
 | `/gtmb-publish-website` | Publish the shared website on Vercel: preview first, production on its own decision. | "publish the website" |
-| `/gtmb-openui` | Launch the live generative OpenUI workspace for approvals, account briefs, deal health, base docs, and warm-network follow-ups. | "open the interactive workspace" |
 
 `/gtmb-housekeeping` is not `/gtmb-todo`. It lists what to settle (first names without a
 surname, names that may be the same, required fields nobody stated) with the evidence, one
