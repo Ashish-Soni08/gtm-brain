@@ -1,0 +1,33 @@
+name: Fork Boundary Check
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fork-boundary-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  boundary:
+    if: "!startsWith(github.head_ref, 'sync/')"
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.16"
+
+      - name: Run boundary checker unit tests
+        run: node --test extensions/check-upstream-boundary.test.mjs
+
+      - name: Verify PR does not modify upstream-owned files
+        env:
+          BASE: ${{ github.base_ref }}
+        run: node extensions/check-upstream-boundary.mjs --base "origin/$BASE" --head HEAD
