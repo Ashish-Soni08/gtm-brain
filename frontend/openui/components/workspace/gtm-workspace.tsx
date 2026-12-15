@@ -7,6 +7,7 @@ import { Renderer } from "@openuidev/react-lang"
 import { ThemeProvider as IntelligentThemeProvider } from "@openuidev/intelligent-ui-library"
 import {
   Activity,
+  AlertTriangle,
   BookOpen,
   Building2,
   CheckSquare,
@@ -18,6 +19,7 @@ import {
   Sparkles,
   Sun,
   Terminal,
+  X,
 } from "lucide-react"
 
 import { Badge } from "@/components/ui/badge"
@@ -29,6 +31,7 @@ import {
   planUiAgentCommand,
   type AgentSnapshotEntry,
 } from "@/lib/agent-planner"
+import type { PublicLiveProviderInfo } from "@/lib/live-providers"
 import type {
   BrainActionRequest,
   BrainSnapshot,
@@ -39,6 +42,7 @@ import { gtmOpenUILibrary } from "@/src/lib/openui-library"
 interface GtmWorkspaceProps {
   initialSnapshot: BrainSnapshot
   initialProgram: string
+  initialLiveProvider?: PublicLiveProviderInfo
 }
 
 const STUDIO_ITEMS: Array<{
@@ -93,6 +97,7 @@ const EXAMPLE_PROMPTS = [
 export function GtmWorkspace({
   initialSnapshot,
   initialProgram,
+  initialLiveProvider = { configured: false, name: null, model: null },
 }: GtmWorkspaceProps) {
   const { resolvedTheme, setTheme } = useTheme()
   const mounted = React.useSyncExternalStore(
@@ -105,7 +110,14 @@ export function GtmWorkspace({
   const [activeStudio, setActiveStudio] = React.useState<WorkspaceStudioId>("waiting-on-me")
   const [openuiProgram, setOpenuiProgram] = React.useState<string>(initialProgram)
   const [isStreaming, setIsStreaming] = React.useState<boolean>(false)
-  const [activeProvider, setActiveProvider] = React.useState<string>(initialSnapshot.llmProvider)
+  const [liveProvider, setLiveProvider] = React.useState<PublicLiveProviderInfo>(initialLiveProvider)
+  const [useLiveLlm, setUseLiveLlm] = React.useState<boolean>(initialLiveProvider.configured)
+  const [activeProvider, setActiveProvider] = React.useState<string>(
+    initialLiveProvider.configured && initialLiveProvider.name
+      ? initialLiveProvider.name
+      : initialSnapshot.llmProvider
+  )
+  const [providerError, setProviderError] = React.useState<string | null>(null)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [lastNotice, setLastNotice] = React.useState<string | null>(null)
 
@@ -158,6 +170,7 @@ export function GtmWorkspace({
       docSlug?: "strategy" | "icp" | "market" | "voice" | "offer"
     }) => {
       setIsStreaming(true)
+      setProviderError(null)
       try {
         const response = await fetch("/api/chat", {
           method: "POST",
@@ -169,13 +182,16 @@ export function GtmWorkspace({
             docSlug: options.docSlug,
             brainDir: snapshot.brainDir,
             mode: snapshot.mode,
+            preferDemoStream: !useLiveLlm,
           }),
         })
 
         const studioHeader = response.headers.get("X-GTM-Studio") as WorkspaceStudioId | null
         const providerHeader = response.headers.get("X-GTM-Provider")
+        const errorHeader = response.headers.get("X-GTM-Error")
         if (studioHeader) setActiveStudio(studioHeader)
         if (providerHeader) setActiveProvider(providerHeader)
+        if (errorHeader) setProviderError(errorHeader)
 
         if (!response.body) {
           const text = await response.text()
@@ -204,7 +220,7 @@ export function GtmWorkspace({
         setIsStreaming(false)
       }
     },
-    [snapshot.brainDir, snapshot.mode, showTransientNotice]
+    [snapshot.brainDir, snapshot.mode, showTransientNotice, useLiveLlm]
   )
 
   const dispatchAction = React.useCallback(
@@ -293,6 +309,10 @@ export function GtmWorkspace({
       ok: boolean
       message: string
       snapshot: BrainSnapshot
+      liveProvider?: PublicLiveProviderInfo
+    }
+    if (data.liveProvider) {
+      setLiveProvider(data.liveProvider)
     }
     if (data.snapshot) {
       setSnapshot(data.snapshot)
@@ -542,9 +562,34 @@ export function GtmWorkspace({
             <span className="truncate text-sm font-medium text-foreground">
               {activeStudioTitle}
             </span>
-            <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
-              OpenUI · {activeProvider}
-            </Badge>
+            {liveProvider.configured ? (
+              <Button
+                size="xs"
+                variant="outline"
+                aria-label="Toggle live LLM mode"
+                onClick={() => {
+                  const next = !useLiveLlm
+                  setUseLiveLlm(next)
+                  setProviderError(null)
+                  setActiveProvider(next && liveProvider.name ? liveProvider.name : "demo")
+                }}
+                className="hidden h-6 gap-1.5 px-2 font-mono text-[10px] sm:inline-flex"
+              >
+                <span
+                  className={`size-1.5 rounded-full ${
+                    useLiveLlm ? "bg-editorial-sage" : "bg-muted-foreground"
+                  }`}
+                  aria-hidden="true"
+                />
+                {useLiveLlm
+                  ? `Live · ${activeProvider}${liveProvider.model ? ` (${liveProvider.model})` : ""}`
+                  : "Demo Replay"}
+              </Button>
+            ) : (
+              <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
+                OpenUI · {activeProvider}
+              </Badge>
+            )}
             {lastNotice ? (
               <span
                 role="status"
@@ -626,7 +671,36 @@ export function GtmWorkspace({
         </div>
 
         {/* Generative OpenUI Canvas */}
-        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col px-4 py-6 sm:px-6 lg:px-8">
+        <main className="mx-auto flex w-full max-w-5xl flex-1 flex-col gap-4 px-4 py-6 sm:px-6 lg:px-8">
+          {providerError ? (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-3 rounded-lg border border-editorial-amber/40 bg-editorial-amber-soft px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle
+                  className="mt-0.5 size-3.5 shrink-0 text-editorial-amber"
+                  aria-hidden="true"
+                />
+                <div className="flex flex-col gap-0.5">
+                  <span className="font-medium">
+                    Live LLM request fell back to Demo Replay
+                  </span>
+                  <span className="font-mono text-[11px] text-muted-foreground">
+                    {providerError}
+                  </span>
+                </div>
+              </div>
+              <Button
+                size="icon-xs"
+                variant="ghost"
+                aria-label="Dismiss provider error"
+                onClick={() => setProviderError(null)}
+              >
+                <X className="size-3" aria-hidden="true" />
+              </Button>
+            </div>
+          ) : null}
           <WorkspaceActionProvider
             value={{
               snapshot,
