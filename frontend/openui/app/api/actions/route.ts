@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server"
 import { applyBrainAction } from "@/lib/brain-adapter"
+import { streamBus } from "@/lib/stream-bus"
 import type { BrainActionRequest } from "@/lib/types"
 
 export async function POST(request: Request) {
@@ -13,6 +14,12 @@ export async function POST(request: Request) {
     }
 
     const result = applyBrainAction(payload)
+    streamBus.emitBrainUpdated({
+      actionType: payload.type,
+      message: result.message,
+      updatedAt: result.snapshot.updatedAt,
+      counts: result.snapshot.counts,
+    })
     return NextResponse.json({
       ok: true,
       message: result.message,

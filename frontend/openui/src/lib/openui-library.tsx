@@ -35,7 +35,7 @@ const PendingApprovalSchema = z.object({
   source: z.string(),
   sourceLabel: z.string(),
   createdAt: z.string(),
-  status: z.enum(["pending", "approved", "rejected"]),
+  status: z.enum(["pending", "approved", "rejected", "deferred", "dismissed"]),
 })
 
 const OpenQuestionSchema = z.object({

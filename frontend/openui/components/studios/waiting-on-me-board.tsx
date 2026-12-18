@@ -41,7 +41,7 @@ export function WaitingOnMeBoard({
 
   const [draftAnswers, setDraftAnswers] = React.useState<Record<string, string>>({})
   const [localApprovals, setLocalApprovals] = React.useState<
-    Record<string, "pending" | "approved" | "rejected">
+    Record<string, "pending" | "approved" | "rejected" | "deferred" | "dismissed">
   >({})
   const [localAnswers, setLocalAnswers] = React.useState<Record<string, string>>({})
   const [localStepDone, setLocalStepDone] = React.useState<Record<string, boolean>>({})
@@ -68,13 +68,21 @@ export function WaitingOnMeBoard({
   const openQuestions = effectiveQuestions.filter((q) => q.status === "open")
   const dueSteps = effectiveSteps.filter((w) => w.status === "due")
 
-  async function handleApproval(id: string, decision: "approve_memory" | "reject_memory") {
+  async function handleApproval(
+    id: string,
+    decision: "approve_memory" | "defer_memory" | "reject_memory"
+  ) {
     if (ctx) {
       await ctx.dispatchAction({ type: decision, id })
     } else {
       setLocalApprovals((prev) => ({
         ...prev,
-        [id]: decision === "approve_memory" ? "approved" : "rejected",
+        [id]:
+          decision === "approve_memory"
+            ? "approved"
+            : decision === "defer_memory"
+              ? "deferred"
+              : "dismissed",
       }))
     }
   }
@@ -165,10 +173,16 @@ export function WaitingOnMeBoard({
                         className={
                           item.status === "approved"
                             ? "bg-editorial-sage-soft text-editorial-sage"
-                            : "text-muted-foreground"
+                            : item.status === "deferred"
+                              ? "bg-editorial-amber-soft text-editorial-amber"
+                              : "text-muted-foreground"
                         }
                       >
-                        {item.status === "approved" ? "Approved" : "Rejected"}
+                        {item.status === "approved"
+                          ? "Approved"
+                          : item.status === "deferred"
+                            ? "Deferred"
+                            : "Dismissed"}
                       </Badge>
                     ) : null}
                   </div>
@@ -193,6 +207,15 @@ export function WaitingOnMeBoard({
                   >
                     <Check className="size-3.5" aria-hidden="true" />
                     Approve
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={!isPending}
+                    aria-label={`Defer ${item.title}`}
+                    onClick={() => handleApproval(item.id, "defer_memory")}
+                  >
+                    Defer
                   </Button>
                   <Button
                     size="sm"

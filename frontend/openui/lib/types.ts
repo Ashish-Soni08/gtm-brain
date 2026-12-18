@@ -22,7 +22,7 @@ export interface PendingApproval {
   source: string
   sourceLabel: string
   createdAt: string
-  status: "pending" | "approved" | "rejected"
+  status: "pending" | "approved" | "rejected" | "deferred" | "dismissed"
 }
 
 export interface OpenQuestion {
@@ -172,6 +172,7 @@ export interface BrainSnapshot {
 
 export type BrainActionRequest =
   | { type: "approve_memory"; id: string; brainDir?: string }
+  | { type: "defer_memory"; id: string; brainDir?: string }
   | { type: "reject_memory"; id: string; brainDir?: string }
   | { type: "answer_question"; id: string; answer: string; brainDir?: string }
   | { type: "complete_workflow_step"; id: string; brainDir?: string }
