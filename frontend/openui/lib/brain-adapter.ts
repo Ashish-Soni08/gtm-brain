@@ -10,6 +10,11 @@ import {
 import { basename, join, resolve } from "node:path"
 
 import {
+  applyOverlayToSnapshot,
+  getDemoOverlay,
+  readLocalOverlay,
+} from "./brain-overlay"
+import {
   applyDemoAction,
   detectLlmProvider,
   getDemoBrainState,
@@ -346,17 +351,17 @@ export function loadBrainSnapshot(options?: {
   forceDemo?: boolean
 }): BrainSnapshot {
   if (options?.forceDemo) {
-    return getDemoBrainState()
+    return applyOverlayToSnapshot(getDemoBrainState(), getDemoOverlay())
   }
 
   const root = resolveConfiguredBrainDir(options?.brainDir)
   if (!root) {
-    return getDemoBrainState()
+    return applyOverlayToSnapshot(getDemoBrainState(), getDemoOverlay())
   }
 
   const layout = detectBrainLayout(root)
   if (!layout) {
-    return getDemoBrainState()
+    return applyOverlayToSnapshot(getDemoBrainState(), getDemoOverlay())
   }
 
   const meta = readSettingsMeta(root, layout)
@@ -451,7 +456,7 @@ export function loadBrainSnapshot(options?: {
       })),
   }
 
-  return recomputeCounts(snapshot)
+  return applyOverlayToSnapshot(recomputeCounts(snapshot), readLocalOverlay(root))
 }
 
 export function applyBrainAction(action: BrainActionRequest): {

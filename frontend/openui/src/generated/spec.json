@@ -210,7 +210,7 @@
       "description": "Sandboxed HTML page with inline JS, for games and canvas. No network except script CDNs. Fits its content unless height is set."
     },
     "WaitingOnMeBoard": {
-      "signature": "WaitingOnMeBoard(heading: string, subtitle?: string, approvals: {id: string, title: string, summary: string, context: string, entity: string, proposedBy: string, source: string, sourceLabel: string, createdAt: string, status: \"pending\" | \"approved\" | \"rejected\"}[], questions: {id: string, question: string, context: string, entity: string, askedBy: string, askedAt: string, source: string, status: \"open\" | \"answered\", answer?: string, answeredAt?: string}[], workflowSteps: {id: string, title: string, workflow: string, account: string, owner: string, dueDate: string, status: \"due\" | \"done\"}[])",
+      "signature": "WaitingOnMeBoard(heading: string, subtitle?: string, approvals: {id: string, title: string, summary: string, context: string, entity: string, proposedBy: string, source: string, sourceLabel: string, createdAt: string, status: \"pending\" | \"approved\" | \"rejected\" | \"deferred\" | \"dismissed\"}[], questions: {id: string, question: string, context: string, entity: string, askedBy: string, askedAt: string, source: string, status: \"open\" | \"answered\", answer?: string, answeredAt?: string}[], workflowSteps: {id: string, title: string, workflow: string, account: string, owner: string, dueDate: string, status: \"due\" | \"done\"}[])",
       "description": "Interactive GTM Brain queue showing pending memory approvals (Approve/Reject), open questions with inline answers, and due workflow steps."
     },
     "AccountBriefStudio": {
@@ -2600,7 +2600,9 @@
                   "enum": [
                     "pending",
                     "approved",
-                    "rejected"
+                    "rejected",
+                    "deferred",
+                    "dismissed"
                   ]
                 }
               },

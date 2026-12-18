@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server"
 import { loadBrainSnapshot } from "@/lib/brain-adapter"
+import { resetDemoOverlay } from "@/lib/brain-overlay"
 import { resetDemoBrainState } from "@/lib/demo-brain"
 import { getPublicLiveProviderInfo } from "@/lib/live-providers"
+import { streamBus } from "@/lib/stream-bus"
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -15,6 +17,7 @@ export async function GET(request: Request) {
     ok: true,
     snapshot,
     liveProvider: getPublicLiveProviderInfo(),
+    connectedMirrors: streamBus.getConnectedMirrorCount(),
   })
 }
 
@@ -26,12 +29,14 @@ export async function POST(request: Request) {
   }
 
   if (body.action === "reset_demo") {
+    resetDemoOverlay()
     const snapshot = resetDemoBrainState()
     return NextResponse.json({
       ok: true,
       message: "Demo Brain reset to initial snapshot.",
       snapshot,
       liveProvider: getPublicLiveProviderInfo(),
+      connectedMirrors: streamBus.getConnectedMirrorCount(),
     })
   }
 
@@ -48,5 +53,6 @@ export async function POST(request: Request) {
         : "Switched to zero-setup Demo Brain.",
     snapshot,
     liveProvider: getPublicLiveProviderInfo(),
+    connectedMirrors: streamBus.getConnectedMirrorCount(),
   })
 }

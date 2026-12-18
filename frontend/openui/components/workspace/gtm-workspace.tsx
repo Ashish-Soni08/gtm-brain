@@ -15,6 +15,7 @@ import {
   FolderOpen,
   Mail,
   Moon,
+  Radio,
   RotateCcw,
   Sparkles,
   Sun,
@@ -43,6 +44,7 @@ interface GtmWorkspaceProps {
   initialSnapshot: BrainSnapshot
   initialProgram: string
   initialLiveProvider?: PublicLiveProviderInfo
+  initialConnectedMirrors?: number
 }
 
 const STUDIO_ITEMS: Array<{
@@ -98,6 +100,7 @@ export function GtmWorkspace({
   initialSnapshot,
   initialProgram,
   initialLiveProvider = { configured: false, name: null, model: null },
+  initialConnectedMirrors = 0,
 }: GtmWorkspaceProps) {
   const { resolvedTheme, setTheme } = useTheme()
   const mounted = React.useSyncExternalStore(
@@ -118,6 +121,7 @@ export function GtmWorkspace({
       : initialSnapshot.llmProvider
   )
   const [providerError, setProviderError] = React.useState<string | null>(null)
+  const [connectedMirrors, setConnectedMirrors] = React.useState<number>(initialConnectedMirrors)
   const [busyAction, setBusyAction] = React.useState<string | null>(null)
   const [lastNotice, setLastNotice] = React.useState<string | null>(null)
 
@@ -152,7 +156,23 @@ export function GtmWorkspace({
     }
     syncCount()
     const timer = setInterval(syncCount, 1200)
-    return () => clearInterval(timer)
+    const mirrorTimer = setInterval(async () => {
+      if (document.visibilityState !== "visible") return
+      try {
+        const res = await fetch("/api/brain", { cache: "no-store" })
+        if (!res.ok) return
+        const data = (await res.json()) as { connectedMirrors?: number }
+        if (typeof data.connectedMirrors === "number") {
+          setConnectedMirrors(data.connectedMirrors)
+        }
+      } catch {
+        // Ignore transient mirror poll errors
+      }
+    }, 10_000)
+    return () => {
+      clearInterval(timer)
+      clearInterval(mirrorTimer)
+    }
   }, [])
 
   const showTransientNotice = React.useCallback((message: string) => {
@@ -227,15 +247,58 @@ export function GtmWorkspace({
     async (action: BrainActionRequest) => {
       setBusyAction(action.type)
       try {
-        const payload =
-          action.type === "reset_demo"
-            ? action
-            : { ...action, brainDir: snapshot.brainDir ?? undefined }
+        const brainDir = snapshot.brainDir ?? undefined
+        let endpoint = "/api/actions"
+        let body: Record<string, unknown>
 
-        const res = await fetch("/api/actions", {
+        switch (action.type) {
+          case "approve_memory":
+            endpoint = "/api/brain/actions"
+            body = { type: "approval.resolve", id: action.id, decision: "approved", brainDir }
+            break
+          case "defer_memory":
+            endpoint = "/api/brain/actions"
+            body = { type: "approval.resolve", id: action.id, decision: "deferred", brainDir }
+            break
+          case "reject_memory":
+            endpoint = "/api/brain/actions"
+            body = { type: "approval.resolve", id: action.id, decision: "dismissed", brainDir }
+            break
+          case "answer_question":
+            endpoint = "/api/brain/actions"
+            body = { type: "question.answer", id: action.id, answer: action.answer, brainDir }
+            break
+          case "complete_workflow_step":
+            endpoint = "/api/brain/actions"
+            body = { type: "workflow.complete", id: action.id, brainDir }
+            break
+          case "save_base_doc":
+            endpoint = "/api/brain/actions"
+            body = { type: "baseDoc.save", slug: action.slug, content: action.content, brainDir }
+            break
+          case "mark_followup_sent":
+            endpoint = "/api/brain/actions"
+            body = {
+              type: "warmQueue.markSent",
+              id: action.id,
+              tone: action.tone,
+              message: action.message,
+              brainDir,
+            }
+            break
+          case "reset_demo":
+            endpoint = "/api/brain/actions"
+            body = { type: "demo.reset" }
+            break
+          default:
+            body = { ...action, brainDir }
+            break
+        }
+
+        const res = await fetch(endpoint, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(payload),
+          body: JSON.stringify(body),
         })
         const data = (await res.json()) as {
           ok: boolean
@@ -589,6 +652,37 @@ export function GtmWorkspace({
               <Badge variant="outline" className="hidden font-mono text-[10px] sm:inline-flex">
                 OpenUI · {activeProvider}
               </Badge>
+            )}
+            {connectedMirrors > 0 ? (
+              <Badge
+                variant="outline"
+                className="hidden items-center gap-1.5 border-editorial-sage/40 bg-editorial-sage-soft font-mono text-[10px] text-editorial-sage md:inline-flex"
+              >
+                <span className="size-1.5 rounded-full bg-editorial-sage" aria-hidden="true" />
+                Desktop Mirror · Live{connectedMirrors > 1 ? ` (${connectedMirrors})` : ""}
+              </Badge>
+            ) : (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-label="Copy live SSE stream URL"
+                onClick={async () => {
+                  const url =
+                    typeof window !== "undefined"
+                      ? `${window.location.origin}/api/stream/live`
+                      : "/api/stream/live"
+                  try {
+                    await navigator.clipboard?.writeText(url)
+                  } catch {
+                    // Clipboard may be unavailable in headless sessions
+                  }
+                  showTransientNotice("Copied /api/stream/live for GPUI Desktop Mirror.")
+                }}
+                className="hidden h-6 gap-1 px-2 font-mono text-[10px] text-muted-foreground hover:text-foreground lg:inline-flex"
+              >
+                <Radio className="size-3" aria-hidden="true" />
+                GPUI Mirror
+              </Button>
             )}
             {lastNotice ? (
               <span

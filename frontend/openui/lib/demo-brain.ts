@@ -859,6 +859,23 @@ export function applyDemoAction(action: BrainActionRequest): {
         snapshot: getDemoBrainState(),
       }
     }
+    case "defer_memory": {
+      const item = state.approvals.find((a) => a.id === action.id)
+      if (!item) {
+        return { message: `Approval ${action.id} not found.`, snapshot: getDemoBrainState() }
+      }
+      item.status = "deferred"
+      state.updatedAt = nowIso
+      state.recentActivity.unshift({
+        id: `act-${Date.now()}`,
+        text: `Deferred proposed memory: ${item.title}`,
+        at: today,
+      })
+      return {
+        message: `Deferred proposed memory from ${item.sourceLabel}.`,
+        snapshot: getDemoBrainState(),
+      }
+    }
     case "reject_memory": {
       const item = state.approvals.find((a) => a.id === action.id)
       if (!item) {

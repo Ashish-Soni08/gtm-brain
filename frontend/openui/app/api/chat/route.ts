@@ -10,6 +10,7 @@ import {
   detectStudioFromPrompt,
 } from "@/lib/openui-programs"
 import { validateWithSingleRetry } from "@/lib/openui-validator"
+import { streamBus } from "@/lib/stream-bus"
 import type { WorkspaceStudioId } from "@/lib/types"
 
 async function callOpenAICompatible(
@@ -43,6 +44,7 @@ async function callOpenAICompatible(
 function streamOpenUIText(
   code: string,
   meta: {
+    prompt: string
     studio: WorkspaceStudioId
     provider: string
     model?: string | null
@@ -53,16 +55,43 @@ function streamOpenUIText(
 ): Response {
   const encoder = new TextEncoder()
   const lines = code.split("\n")
+  const streamId = `stream-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  const startedAt = new Date().toISOString()
 
   const stream = new ReadableStream({
     async start(controller) {
+      streamBus.emitStart({
+        id: streamId,
+        prompt: meta.prompt,
+        studio: meta.studio,
+        provider: meta.provider,
+        model: meta.model ?? null,
+        timestamp: startedAt,
+      })
+
+      let totalBytes = 0
       for (let i = 0; i < lines.length; i += 1) {
         const chunk = i === lines.length - 1 ? lines[i] : `${lines[i]}\n`
-        controller.enqueue(encoder.encode(chunk))
+        const bytes = encoder.encode(chunk)
+        totalBytes += bytes.byteLength
+        streamBus.emitChunk({ id: streamId, chunk })
+        controller.enqueue(bytes)
         if (lines.length > 1) {
           await new Promise((r) => setTimeout(r, 12))
         }
       }
+
+      streamBus.emitDone({
+        id: streamId,
+        studio: meta.studio,
+        provider: meta.provider,
+        model: meta.model ?? null,
+        retried: meta.retried,
+        usedFallback: meta.usedFallback,
+        totalBytes,
+        timestamp: new Date().toISOString(),
+      })
+
       controller.close()
     },
   })
@@ -70,6 +99,7 @@ function streamOpenUIText(
   const headers: Record<string, string> = {
     "Content-Type": "text/plain; charset=utf-8",
     "Cache-Control": "no-store",
+    "X-GTM-Stream-Id": streamId,
     "X-GTM-Studio": meta.studio,
     "X-GTM-Provider": meta.provider,
     "X-GTM-Retried": String(meta.retried),
@@ -121,6 +151,7 @@ export async function POST(request: Request) {
   const provider = body.preferDemoStream ? null : resolveLiveProvider()
   if (!provider || !prompt) {
     return streamOpenUIText(deterministicProgram, {
+      prompt: prompt || inferred.studio,
       studio: inferred.studio,
       provider: "demo",
       retried: false,
@@ -151,6 +182,7 @@ export async function POST(request: Request) {
     })
 
     return streamOpenUIText(validated.code, {
+      prompt,
       studio: inferred.studio,
       provider: validated.usedFallback ? `${provider.name}-fallback` : provider.name,
       model: provider.model,
@@ -162,6 +194,7 @@ export async function POST(request: Request) {
     })
   } catch (err) {
     return streamOpenUIText(deterministicProgram, {
+      prompt,
       studio: inferred.studio,
       provider: `${provider.name}-fallback`,
       model: provider.model,
