@@ -771,9 +771,26 @@ function createInitialDemoSnapshot(): BrainSnapshot {
 }
 
 export function detectLlmProvider(): BrainSnapshot["llmProvider"] {
-  if (process.env.THESYS_API_KEY) return "openui-gateway"
-  if (process.env.NEBIUS_API_KEY) return "nebius"
-  if (process.env.OPENAI_API_KEY) return "openai"
+  const raw = (process.env.PROVIDER_PRIORITY || "").trim()
+  const order = raw
+    ? [
+        ...raw.split(",").map((s) => s.trim().toLowerCase()),
+        "openui-gateway",
+        "nebius",
+        "openai",
+      ]
+    : ["openui-gateway", "nebius", "openai"]
+  for (const name of order) {
+    if ((name === "openui-gateway" || name === "thesys" || name === "gateway") && process.env.THESYS_API_KEY?.trim()) {
+      return "openui-gateway"
+    }
+    if ((name === "nebius" || name === "nebius-token-factory") && process.env.NEBIUS_API_KEY?.trim()) {
+      return "nebius"
+    }
+    if (name === "openai" && process.env.OPENAI_API_KEY?.trim()) {
+      return "openai"
+    }
+  }
   return "demo"
 }
 

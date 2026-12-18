@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { loadBrainSnapshot } from "@/lib/brain-adapter"
 import { resetDemoBrainState } from "@/lib/demo-brain"
+import { getPublicLiveProviderInfo } from "@/lib/live-providers"
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url)
@@ -10,7 +11,11 @@ export async function GET(request: Request) {
     brainDir,
     forceDemo: mode === "demo",
   })
-  return NextResponse.json({ ok: true, snapshot })
+  return NextResponse.json({
+    ok: true,
+    snapshot,
+    liveProvider: getPublicLiveProviderInfo(),
+  })
 }
 
 export async function POST(request: Request) {
@@ -26,6 +31,7 @@ export async function POST(request: Request) {
       ok: true,
       message: "Demo Brain reset to initial snapshot.",
       snapshot,
+      liveProvider: getPublicLiveProviderInfo(),
     })
   }
 
@@ -41,5 +47,6 @@ export async function POST(request: Request) {
         ? `Connected local GTM Brain at ${snapshot.brainDir} (layout ${snapshot.layout}).`
         : "Switched to zero-setup Demo Brain.",
     snapshot,
+    liveProvider: getPublicLiveProviderInfo(),
   })
 }

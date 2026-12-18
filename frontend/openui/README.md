@@ -57,15 +57,21 @@ GTM_BRAIN_DIR=/path/to/your-gtm-brain npm --prefix frontend/openui run dev
 
 ## Live LLM Streaming (Optional)
 
-Copy `.env.example` to `.env.local` and configure **one** provider to generate live OpenUI Lang for
-any ad-hoc GTM question (with server-side `@openuidev/lang-core` parser validation, one
-parser-guided retry turn, and clean fallback):
+Copy `.env.example` to `.env.local` and configure **one** (or more) providers to generate live
+OpenUI Lang for studios and ad-hoc GTM questions (with server-side `@openuidev/lang-core` parser
+validation, one parser-guided retry turn, and visible fallback error reporting via `X-GTM-Error`):
 
-| Provider | Environment Variable | Default Model |
-| --- | --- | --- |
-| OpenUI Gateway (Thesys) | `THESYS_API_KEY` | `c1/anthropic/claude-sonnet-4/v-20250815` |
-| Nebius Token Factory | `NEBIUS_API_KEY` | `Qwen/Qwen3-235B-A22B-Instruct-2507` |
-| OpenAI / compatible | `OPENAI_API_KEY` | `gpt-4.1` |
+| Provider | Environment Variable | Default Base URL | Default Model |
+| --- | --- | --- | --- |
+| OpenUI Gateway (Thesys) | `THESYS_API_KEY` | `https://api.thesys.dev/v1` | `openai/gpt-5` (`cloud: true`) |
+| Nebius Token Factory | `NEBIUS_API_KEY` | `https://api.tokenfactory.nebius.com/v1` | `deepseek-ai/DeepSeek-V4.1-Flash-1017` |
+| OpenAI / compatible | `OPENAI_API_KEY` | `https://api.openai.com/v1` | `gpt-4.1` |
+
+When multiple API keys are configured, set `PROVIDER_PRIORITY` (e.g.
+`PROVIDER_PRIORITY=nebius,openui-gateway,openai`) to choose the active provider. When a live key is
+configured, the workspace defaults to **Live LLM** mode (with a toolbar toggle to switch to **Demo
+Replay** at any time) and `GET /api/brain` exposes `liveProvider: { configured, name, model }`
+without ever returning credentials.
 
 ## Agent UI Steering (`createAgent()`)
 
