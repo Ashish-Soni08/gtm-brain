@@ -1,0 +1,25 @@
+[package]
+name = "gtm-brain-gpui"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Native 120fps Rust GPUI desktop companion for GTM Brain powered by gpui-openui"
+
+[dependencies]
+gpui-openui = { git = "https://github.com/Ashish-Soni08/gpui-openui.git", rev = "c61e42f" }
+gpui_platform = "0.3.0"
+async-channel = "2.5"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+ureq = { version = "3.0", features = ["json"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gpui_platform = { version = "0.3.0", features = ["x11", "wayland"] }
+
+[lib]
+name = "gtm_brain_gpui"
+path = "src/lib.rs"
+
+[[bin]]
+name = "gtm-brain-gpui"
+path = "src/main.rs"
