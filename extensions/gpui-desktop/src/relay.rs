@@ -98,6 +98,14 @@ pub fn normalize_server_url(server: &str) -> String {
     server.trim().trim_end_matches('/').to_string()
 }
 
+/// Build an `Authorization` header value (`Bearer <token>`) when a non-empty token is configured.
+pub fn bearer_header_value(token: Option<&str>) -> Option<String> {
+    token
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("Bearer {t}"))
+}
+
 /// Parse a single SSE `(event_name, data_payload)` frame into a typed `RelayEvent`.
 pub fn parse_sse_frame(event_name: &str, data_payload: &str) -> Option<RelayEvent> {
     let trimmed = data_payload.trim();
@@ -126,9 +134,10 @@ pub fn parse_sse_frame(event_name: &str, data_payload: &str) -> Option<RelayEven
 
 /// Spawn a background SSE subscriber connected to `<server>/api/stream/live` with automatic
 /// reconnection when the Next.js server restarts.
-pub fn spawn_live_relay(server_url: String) -> Receiver<RelayEvent> {
+pub fn spawn_live_relay(server_url: String, api_token: Option<String>) -> Receiver<RelayEvent> {
     let (tx, rx) = unbounded();
     let base = normalize_server_url(&server_url);
+    let auth_header = bearer_header_value(api_token.as_deref());
 
     thread::spawn(move || {
         let live_url = format!("{base}/api/stream/live");
@@ -142,12 +151,14 @@ pub fn spawn_live_relay(server_url: String) -> Receiver<RelayEvent> {
         let agent: ureq::Agent = agent_cfg.into();
 
         while !tx.is_closed() {
-            let resp = match agent
+            let mut req = agent
                 .get(&live_url)
                 .header("Accept", "text/event-stream")
-                .header("Cache-Control", "no-cache")
-                .call()
-            {
+                .header("Cache-Control", "no-cache");
+            if let Some(ref auth) = auth_header {
+                req = req.header("Authorization", auth);
+            }
+            let resp = match req.call() {
                 Ok(r) => r,
                 Err(err) => {
                     if tx
@@ -226,13 +237,56 @@ pub fn spawn_live_relay(server_url: String) -> Receiver<RelayEvent> {
 /// Dispatch a prompt or studio switch to `POST <server>/api/chat` on a background thread.
 /// Because `/api/chat` broadcasts every streamed chunk over `/api/stream/live`, both Web and
 /// Native GPUI receive the resulting program simultaneously.
+/// Fetch the current brain snapshot and mirror status from `GET <server>/api/brain`.
+pub fn fetch_brain_snapshot(
+    server_url: String,
+    api_token: Option<String>,
+) -> Receiver<Result<JsonValue, String>> {
+    let (tx, rx) = unbounded();
+    let base = normalize_server_url(&server_url);
+    let auth_header = bearer_header_value(api_token.as_deref());
+
+    thread::spawn(move || {
+        let url = format!("{base}/api/brain");
+        let agent_cfg = ureq::Agent::config_builder()
+            .timeout_connect(Some(CONNECT_TIMEOUT))
+            .timeout_recv_response(Some(ACTION_TIMEOUT))
+            .timeout_recv_body(Some(ACTION_TIMEOUT))
+            .build();
+        let agent: ureq::Agent = agent_cfg.into();
+
+        let mut req = agent.get(&url).header("Accept", "application/json");
+        if let Some(ref auth) = auth_header {
+            req = req.header("Authorization", auth);
+        }
+
+        match req.call() {
+            Ok(resp) => match resp.into_body().read_json::<JsonValue>() {
+                Ok(val) => {
+                    let _ = tx.send_blocking(Ok(val));
+                }
+                Err(err) => {
+                    let _ = tx.send_blocking(Err(format!("GET /api/brain decode failed: {err}")));
+                }
+            },
+            Err(err) => {
+                let _ = tx.send_blocking(Err(format!("GET /api/brain failed: {err}")));
+            }
+        }
+    });
+
+    rx
+}
+
 pub fn send_chat_prompt(
     server_url: String,
     prompt: Option<String>,
     studio: Option<String>,
+    api_token: Option<String>,
 ) -> Receiver<Result<String, String>> {
     let (tx, rx) = unbounded();
     let base = normalize_server_url(&server_url);
+    let auth_header = bearer_header_value(api_token.as_deref());
 
     thread::spawn(move || {
         let url = format!("{base}/api/chat");
@@ -253,10 +307,11 @@ pub fn send_chat_prompt(
             }
         }
 
-        let res = agent
-            .post(&url)
-            .header("Content-Type", "application/json")
-            .send_json(body);
+        let mut req = agent.post(&url).header("Content-Type", "application/json");
+        if let Some(ref auth) = auth_header {
+            req = req.header("Authorization", auth);
+        }
+        let res = req.send_json(body);
 
         match res {
             Ok(resp) => {
@@ -277,9 +332,11 @@ pub fn send_chat_prompt(
 pub fn send_brain_action(
     server_url: String,
     payload: BrainActionPayload,
+    api_token: Option<String>,
 ) -> Receiver<Result<String, String>> {
     let (tx, rx) = unbounded();
     let base = normalize_server_url(&server_url);
+    let auth_header = bearer_header_value(api_token.as_deref());
 
     thread::spawn(move || {
         let url = format!("{base}/api/brain/actions");
@@ -291,11 +348,11 @@ pub fn send_brain_action(
         let agent: ureq::Agent = agent_cfg.into();
 
         let wire = payload.to_wire_json();
-        match agent
-            .post(&url)
-            .header("Content-Type", "application/json")
-            .send_json(wire)
-        {
+        let mut req = agent.post(&url).header("Content-Type", "application/json");
+        if let Some(ref auth) = auth_header {
+            req = req.header("Authorization", auth);
+        }
+        match req.send_json(wire) {
             Ok(resp) => {
                 let msg = resp
                     .into_body()

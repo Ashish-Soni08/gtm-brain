@@ -1,37 +1,29 @@
 import { NextResponse } from "next/server"
-import { applyBrainAction } from "@/lib/brain-adapter"
-import { streamBus } from "@/lib/stream-bus"
-import type { BrainActionRequest } from "@/lib/types"
+
+import {
+  executeStructuredBrainAction,
+  toStructuredBrainAction,
+  ValidationError,
+} from "@/lib/brain-actions"
+import { guardApiRequest } from "@/lib/request-guard"
+
+export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
-  try {
-    const payload = (await request.json()) as BrainActionRequest
-    if (!payload || typeof payload !== "object" || !("type" in payload)) {
-      return NextResponse.json(
-        { ok: false, message: "Missing action type." },
-        { status: 400 }
-      )
-    }
+  const denied = guardApiRequest(request)
+  if (denied) return denied
 
-    const result = applyBrainAction(payload)
-    streamBus.emitBrainUpdated({
-      actionType: payload.type,
-      message: result.message,
-      updatedAt: result.snapshot.updatedAt,
-      counts: result.snapshot.counts,
-    })
-    return NextResponse.json({
-      ok: true,
-      message: result.message,
-      snapshot: result.snapshot,
-    })
+  try {
+    const payload = await request.json().catch(() => null)
+    const structured = toStructuredBrainAction(payload)
+    const result = executeStructuredBrainAction(structured)
+    return NextResponse.json(result)
   } catch (error) {
+    const message =
+      error instanceof Error ? error.message : "Failed to apply brain action."
     return NextResponse.json(
-      {
-        ok: false,
-        message: error instanceof Error ? error.message : "Failed to apply brain action.",
-      },
-      { status: 500 }
+      { ok: false, message },
+      { status: error instanceof ValidationError ? 400 : 500 }
     )
   }
 }

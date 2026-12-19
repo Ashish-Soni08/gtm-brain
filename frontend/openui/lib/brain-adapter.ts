@@ -4,6 +4,7 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  renameSync,
   statSync,
   writeFileSync,
 } from "node:fs"
@@ -13,6 +14,7 @@ import {
   applyOverlayToSnapshot,
   getDemoOverlay,
   readLocalOverlay,
+  validateBaseDocSlug,
 } from "./brain-overlay"
 import {
   applyDemoAction,
@@ -20,17 +22,19 @@ import {
   getDemoBrainState,
   recomputeCounts,
 } from "./demo-brain"
+import { ValidationError } from "./errors"
 import type {
   AccountBrief,
   BaseDocument,
   BrainActionRequest,
   BrainSnapshot,
+  FollowUpTone,
   OpenQuestion,
   PendingApproval,
   WorkflowStep,
 } from "./types"
 
-interface LocalMemoryRecord {
+export interface LocalMemoryRecord {
   id: string
   at?: string
   context?: string
@@ -43,7 +47,9 @@ interface LocalMemoryRecord {
   tags?: string[]
 }
 
-const BASE_DOC_SLUGS: Array<{
+const ALLOWED_TONES = new Set<FollowUpTone>(["Concise", "Warm", "Direct"])
+
+export const BASE_DOC_SLUGS: Array<{
   slug: BaseDocument["slug"]
   title: string
   appliesTo: string[]
@@ -63,7 +69,7 @@ export function detectBrainLayout(root: string): 4 | 3 | 1 | null {
   return null
 }
 
-function parseSimpleFrontmatter(raw: string): {
+export function parseSimpleFrontmatter(raw: string): {
   meta: Record<string, string>
   body: string
 } {
@@ -78,6 +84,94 @@ function parseSimpleFrontmatter(raw: string): {
     if (key) meta[key] = val
   }
   return { meta, body: match[2].trim() }
+}
+
+function buildMergedFrontmatter(
+  existingRaw: string | null,
+  incomingRaw: string,
+  slug: BaseDocument["slug"],
+  today: string
+): string {
+  const spec = BASE_DOC_SLUGS.find((s) => s.slug === slug)
+  const fmRegex = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/
+  const existingMatch = existingRaw?.match(fmRegex)
+  const incomingMatch = !existingMatch ? incomingRaw.match(fmRegex) : null
+  const sourceBlock = existingMatch?.[1] ?? incomingMatch?.[1] ?? null
+
+  const overrides: Record<string, string> = {
+    status: "approved",
+    by: "openui-workspace",
+    updated: today,
+  }
+  const defaults: Array<[string, string]> = [
+    ["kind", "document"],
+    ["title", spec?.title ?? slug],
+    ["applies_to", `[${(spec?.appliesTo ?? ["general"]).join(", ")}]`],
+  ]
+
+  if (!sourceBlock) {
+    return [
+      "---",
+      ...defaults.map(([k, v]) => `${k}: ${v}`),
+      `status: ${overrides.status}`,
+      `by: ${overrides.by}`,
+      `updated: ${overrides.updated}`,
+      "---",
+      "",
+    ].join("\n")
+  }
+
+  const seen = new Set<string>()
+  const outputLines: string[] = []
+  for (const line of sourceBlock.split(/\r?\n/)) {
+    const keyMatch = line.match(/^([A-Za-z0-9_-]+):\s*(.*)$/)
+    if (keyMatch) {
+      const key = keyMatch[1]
+      seen.add(key)
+      if (key in overrides) {
+        outputLines.push(`${key}: ${overrides[key]}`)
+        continue
+      }
+    }
+    outputLines.push(line)
+  }
+
+  const missingDefaults = defaults
+    .filter(([k]) => !seen.has(k))
+    .map(([k, v]) => `${k}: ${v}`)
+  const missingOverrides = Object.entries(overrides)
+    .filter(([k]) => !seen.has(k))
+    .map(([k, v]) => `${k}: ${v}`)
+
+  return ["---", ...missingDefaults, ...outputLines, ...missingOverrides, "---", ""].join("\n")
+}
+
+export function writeCanonicalBaseDoc(
+  root: string,
+  layout: 4 | 3 | 1,
+  rawSlug: string,
+  content: string
+): { absPath: string; relPath: string; slug: BaseDocument["slug"]; title: string } {
+  if (typeof content !== "string" || !content.trim()) {
+    throw new ValidationError("Base document content cannot be empty.")
+  }
+  const { dir, relPrefix } = resolveBaseDocDirectory(root, layout)
+  const slug = validateBaseDocSlug(rawSlug, dir)
+  const spec = BASE_DOC_SLUGS.find((s) => s.slug === slug)
+  const absPath = join(dir, `${slug}.md`)
+  const today = new Date().toISOString().slice(0, 10)
+
+  const existingRaw = existsSync(absPath) ? readFileSync(absPath, "utf8") : null
+  const frontmatter = buildMergedFrontmatter(existingRaw, content, slug, today)
+  const cleanBody = content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n?/, "").trim()
+
+  mkdirSync(dir, { recursive: true })
+  const tmp = join(dir, `${slug}.${process.pid}.${Date.now()}.tmp`)
+  writeFileSync(tmp, `${frontmatter}${cleanBody}\n`, "utf8")
+  renameSync(tmp, absPath)
+
+  const relPath = relPrefix ? `${relPrefix}/${slug}.md` : `${slug}.md`
+  return { absPath, relPath, slug, title: spec?.title ?? slug }
 }
 
 function readSettingsMeta(
@@ -153,7 +247,10 @@ function readMemoriesFromDisk(root: string, layout: 4 | 3 | 1): LocalMemoryRecor
   return records
 }
 
-function resolveBaseDocDirectory(root: string, layout: 4 | 3 | 1): { dir: string; relPrefix: string } {
+export function resolveBaseDocDirectory(
+  root: string,
+  layout: 4 | 3 | 1
+): { dir: string; relPrefix: string } {
   if (layout === 4) {
     return { dir: join(root, "configuration", "about-us"), relPrefix: "configuration/about-us" }
   }
@@ -303,7 +400,7 @@ function readEntitiesFromDisk(root: string, layout: 4 | 3 | 1): AccountBrief[] {
   return found.slice(0, 12)
 }
 
-function appendLocalMemory(
+export function appendLocalMemory(
   root: string,
   layout: 4 | 3 | 1,
   record: Omit<LocalMemoryRecord, "id" | "at"> & { id?: string }
@@ -319,6 +416,7 @@ function appendLocalMemory(
     content: record.content ?? "",
     by: record.by ?? "openui-workspace",
     via: "openui",
+    ...(record.entities?.length ? { entities: record.entities } : {}),
     ...(record.retracts?.length ? { retracts: record.retracts } : {}),
     ...(record.tags?.length ? { tags: record.tags } : {}),
   }
@@ -346,6 +444,26 @@ export function resolveConfiguredBrainDir(explicitDir?: string | null): string |
   return detectBrainLayout(resolved) ? resolved : null
 }
 
+export function resolveValidatedBrainDir(explicitDir?: unknown): string | null {
+  if (explicitDir === undefined || explicitDir === null) {
+    return resolveConfiguredBrainDir(undefined)
+  }
+  if (typeof explicitDir !== "string") {
+    throw new ValidationError("Invalid brainDir: expected a string path.")
+  }
+  const trimmed = explicitDir.trim()
+  if (!trimmed) {
+    return resolveConfiguredBrainDir(undefined)
+  }
+  const resolved = resolveConfiguredBrainDir(trimmed)
+  if (!resolved) {
+    throw new ValidationError(
+      `Invalid GTM Brain directory "${trimmed}": no valid brain layout found.`
+    )
+  }
+  return resolved
+}
+
 export function loadBrainSnapshot(options?: {
   brainDir?: string | null
   forceDemo?: boolean
@@ -367,11 +485,23 @@ export function loadBrainSnapshot(options?: {
   const meta = readSettingsMeta(root, layout)
   const memories = readMemoriesFromDisk(root, layout)
   const retractedIds = new Set<string>()
-  const handledApprovalIds = new Set<string>()
+  const handledApprovalDecisions = new Map<string, PendingApproval["status"]>()
+  const workflowStatuses = new Map<string, "due" | "done">()
   for (const m of memories) {
     for (const r of m.retracts ?? []) retractedIds.add(r)
     if (m.tags?.includes("approval-handled") && m.retracts?.length) {
-      for (const r of m.retracts) handledApprovalIds.add(r)
+      const decision: PendingApproval["status"] = m.tags.includes("approved")
+        ? "approved"
+        : m.tags.includes("deferred")
+          ? "deferred"
+          : "dismissed"
+      for (const r of m.retracts) handledApprovalDecisions.set(r, decision)
+    }
+    if (m.tags?.includes("workflow-step") && m.entities?.length) {
+      const st = m.tags.includes("done") ? "done" : m.tags.includes("due") ? "due" : null
+      if (st) {
+        for (const stepId of m.entities) workflowStatuses.set(stepId, st)
+      }
     }
   }
 
@@ -390,23 +520,25 @@ export function loadBrainSnapshot(options?: {
       status: "open",
     }))
 
-  const approvals = readProposalsFromDisk(root, layout).filter(
-    (a) => !handledApprovalIds.has(a.id)
-  )
+  const approvals = readProposalsFromDisk(root, layout).map((a) => {
+    const decision = handledApprovalDecisions.get(a.id)
+    return decision ? { ...a, status: decision } : a
+  })
 
   const workflowsDir = join(root, "workflows")
   const workflowSteps: WorkflowStep[] = []
   if (existsSync(workflowsDir)) {
     try {
       for (const file of readdirSync(workflowsDir).filter((f) => f.endsWith(".md"))) {
+        const id = `wf-${file.replace(/\.md$/, "")}`
         workflowSteps.push({
-          id: `wf-${file.replace(/\.md$/, "")}`,
+          id,
           title: `Review workflow: ${file.replace(/\.md$/, "").replace(/-/g, " ")}`,
           workflow: file.replace(/\.md$/, ""),
           account: meta.company,
           owner: meta.owner,
           dueDate: new Date().toISOString().slice(0, 10),
-          status: "due",
+          status: workflowStatuses.get(id) ?? "due",
         })
       }
     } catch {
@@ -433,9 +565,9 @@ export function loadBrainSnapshot(options?: {
       entities: diskEntities.length,
       memories: memories.length,
       baseDocs: baseDocs.length,
-      pendingApprovals: approvals.length,
+      pendingApprovals: approvals.filter((a) => a.status === "pending").length,
       openQuestions: questions.length,
-      dueWorkflows: workflowSteps.length,
+      dueWorkflows: workflowSteps.filter((w) => w.status === "due").length,
       dueFollowUps: demoFallback.warmQueue.filter((w) => w.status === "due").length,
     },
     approvals,
@@ -463,23 +595,36 @@ export function applyBrainAction(action: BrainActionRequest): {
   message: string
   snapshot: BrainSnapshot
 } {
+  if (!action || typeof action !== "object" || typeof action.type !== "string") {
+    throw new ValidationError("Missing action type.")
+  }
+
   if (action.type === "reset_demo") {
     return applyDemoAction(action)
   }
 
   const brainDir = "brainDir" in action ? action.brainDir : undefined
-  const root = resolveConfiguredBrainDir(brainDir)
+  const root = resolveValidatedBrainDir(brainDir)
   if (!root) {
+    if (action.type === "save_base_doc") {
+      validateBaseDocSlug(action.slug)
+      if (typeof action.content !== "string" || !action.content.trim()) {
+        throw new ValidationError("Base document content cannot be empty.")
+      }
+    }
     return applyDemoAction(action)
   }
 
   const layout = detectBrainLayout(root)
   if (!layout) {
-    return applyDemoAction(action)
+    throw new ValidationError(`Invalid GTM Brain directory "${root}": no valid brain layout found.`)
   }
 
   switch (action.type) {
     case "approve_memory": {
+      if (typeof action.id !== "string" || !action.id.trim()) {
+        throw new ValidationError("Missing approval id.")
+      }
       const target = appendLocalMemory(root, layout, {
         context: "approvals",
         kind: "decision",
@@ -492,27 +637,46 @@ export function applyBrainAction(action: BrainActionRequest): {
         snapshot: loadBrainSnapshot({ brainDir: root }),
       }
     }
-    case "reject_memory": {
+    case "defer_memory": {
+      if (typeof action.id !== "string" || !action.id.trim()) {
+        throw new ValidationError("Missing approval id.")
+      }
       const target = appendLocalMemory(root, layout, {
         context: "approvals",
         kind: "decision",
-        content: `Rejected proposed change ${action.id} via OpenUI workspace.`,
+        content: `Deferred proposed change ${action.id} via OpenUI workspace.`,
         retracts: [action.id],
-        tags: ["approval-handled", "rejected"],
+        tags: ["approval-handled", "deferred"],
       })
       return {
-        message: `Rejection recorded in ${basename(target)}.`,
+        message: `Deferral recorded in ${basename(target)}.`,
+        snapshot: loadBrainSnapshot({ brainDir: root }),
+      }
+    }
+    case "reject_memory": {
+      if (typeof action.id !== "string" || !action.id.trim()) {
+        throw new ValidationError("Missing approval id.")
+      }
+      const target = appendLocalMemory(root, layout, {
+        context: "approvals",
+        kind: "decision",
+        content: `Dismissed proposed change ${action.id} via OpenUI workspace.`,
+        retracts: [action.id],
+        tags: ["approval-handled", "dismissed"],
+      })
+      return {
+        message: `Dismissal recorded in ${basename(target)}.`,
         snapshot: loadBrainSnapshot({ brainDir: root }),
       }
     }
     case "answer_question": {
-      const answer = action.answer.trim()
-      if (!answer) {
-        return {
-          message: "Answer cannot be empty.",
-          snapshot: loadBrainSnapshot({ brainDir: root }),
-        }
+      if (typeof action.id !== "string" || !action.id.trim()) {
+        throw new ValidationError("Missing question id.")
       }
+      if (typeof action.answer !== "string" || !action.answer.trim()) {
+        throw new ValidationError("Answer cannot be empty.")
+      }
+      const answer = action.answer.trim()
       const target = appendLocalMemory(root, layout, {
         context: "questions",
         kind: "decision",
@@ -526,35 +690,25 @@ export function applyBrainAction(action: BrainActionRequest): {
       }
     }
     case "save_base_doc": {
-      const { dir, relPrefix } = resolveBaseDocDirectory(root, layout)
-      mkdirSync(dir, { recursive: true })
-      const spec = BASE_DOC_SLUGS.find((s) => s.slug === action.slug)
-      const absPath = join(dir, `${action.slug}.md`)
-      const today = new Date().toISOString().slice(0, 10)
-      const frontmatter = [
-        "---",
-        "kind: document",
-        `title: ${spec?.title ?? action.slug}`,
-        `applies_to: [${(spec?.appliesTo ?? ["general"]).join(", ")}]`,
-        "status: approved",
-        "by: openui-workspace",
-        `updated: ${today}`,
-        "---",
-        "",
-      ].join("\n")
-      const cleanBody = action.content.replace(/^---[\s\S]*?---\s*/, "").trim()
-      writeFileSync(absPath, `${frontmatter}${cleanBody}\n`, "utf8")
-      const rel = relPrefix ? `${relPrefix}/${action.slug}.md` : `${action.slug}.md`
+      const saved = writeCanonicalBaseDoc(root, layout, action.slug, action.content)
       return {
-        message: `Saved ${spec?.title ?? action.slug} to ${rel}.`,
+        message: `Saved ${saved.title} to ${saved.relPath}.`,
         snapshot: loadBrainSnapshot({ brainDir: root }),
       }
     }
     case "mark_followup_sent": {
+      if (typeof action.id !== "string" || !action.id.trim()) {
+        throw new ValidationError("Missing warm queue contact id.")
+      }
+      const tone: FollowUpTone =
+        typeof action.tone === "string" && ALLOWED_TONES.has(action.tone as FollowUpTone)
+          ? (action.tone as FollowUpTone)
+          : "Concise"
+      const msg = typeof action.message === "string" ? action.message : ""
       const target = appendLocalMemory(root, layout, {
         context: "warm-network",
         kind: "action",
-        content: `Sent ${action.tone.toLowerCase()} follow-up (${action.id}): ${action.message.slice(0, 220)}`,
+        content: `Sent ${tone.toLowerCase()} follow-up (${action.id}): ${msg.slice(0, 220)}`,
         tags: ["warm-network"],
       })
       return {
@@ -562,16 +716,62 @@ export function applyBrainAction(action: BrainActionRequest): {
         snapshot: loadBrainSnapshot({ brainDir: root }),
       }
     }
-    default: {
+    case "complete_workflow_step": {
+      if (typeof action.id !== "string" || !action.id.trim()) {
+        throw new ValidationError("Missing workflow step id.")
+      }
       const target = appendLocalMemory(root, layout, {
-        context: "openui-workspace",
+        context: "workflows",
         kind: "action",
-        content: `Recorded action ${action.type} from OpenUI workspace.`,
+        content: `Updated workflow step ${action.id} from OpenUI workspace.`,
+        entities: [action.id],
+        tags: ["workflow-step", "done"],
       })
       return {
-        message: `Recorded action in ${basename(target)}.`,
+        message: `Recorded workflow step update in ${basename(target)}.`,
         snapshot: loadBrainSnapshot({ brainDir: root }),
       }
+    }
+    case "log_account_next_step": {
+      if (typeof action.accountId !== "string" || !action.accountId.trim()) {
+        throw new ValidationError("Missing accountId.")
+      }
+      if (typeof action.step !== "string" || !action.step.trim()) {
+        throw new ValidationError("Account next step cannot be empty.")
+      }
+      const target = appendLocalMemory(root, layout, {
+        context: "accounts",
+        kind: "action",
+        content: `Queued next step (${action.accountId}): ${action.step.trim()}`,
+        entities: [action.accountId],
+        tags: ["account-next-step"],
+      })
+      return {
+        message: `Recorded next step in ${basename(target)}.`,
+        snapshot: loadBrainSnapshot({ brainDir: root }),
+      }
+    }
+    case "log_deal_intervention": {
+      if (typeof action.dealId !== "string" || !action.dealId.trim()) {
+        throw new ValidationError("Missing dealId.")
+      }
+      if (typeof action.action !== "string" || !action.action.trim()) {
+        throw new ValidationError("Deal intervention action cannot be empty.")
+      }
+      const target = appendLocalMemory(root, layout, {
+        context: "deals",
+        kind: "action",
+        content: `Logged deal intervention (${action.dealId}): ${action.action.trim()}`,
+        entities: [action.dealId],
+        tags: ["deal-intervention"],
+      })
+      return {
+        message: `Recorded deal intervention in ${basename(target)}.`,
+        snapshot: loadBrainSnapshot({ brainDir: root }),
+      }
+    }
+    default: {
+      throw new ValidationError("Unsupported brain action type.")
     }
   }
 }
