@@ -1,4 +1,15 @@
+import { resolve } from "node:path"
 import type { BrainCounts, WorkspaceStudioId } from "./types"
+
+export const DEMO_STREAM_CHANNEL = "demo"
+
+export function resolveStreamChannel(brainDir?: string | null): string {
+  const trimmed = (brainDir ?? "").trim()
+  if (!trimmed || trimmed === DEMO_STREAM_CHANNEL) {
+    return DEMO_STREAM_CHANNEL
+  }
+  return resolve(trimmed)
+}
 
 export interface StreamStartEvent {
   id: string
@@ -54,19 +65,26 @@ export type StreamBusEvent =
 export type StreamSubscriber = (payload: StreamBusEvent) => void
 
 interface ActiveStreamBuffer {
+  channel: string
   start: StreamStartEvent
   chunks: string[]
 }
 
+interface ChannelState {
+  subscribers: Set<StreamSubscriber>
+  latestSnapshot: StreamSnapshotEvent | null
+}
+
 export interface StreamBus {
-  subscribe: (listener: StreamSubscriber) => () => void
-  getConnectedMirrorCount: () => number
-  getLatestSnapshot: () => StreamSnapshotEvent | null
-  setLatestSnapshot: (snapshot: StreamSnapshotEvent) => void
-  emitStart: (data: StreamStartEvent) => void
-  emitChunk: (data: StreamChunkEvent) => void
-  emitDone: (data: StreamDoneEvent) => void
-  emitBrainUpdated: (data: BrainUpdatedEvent) => void
+  subscribe: (listener: StreamSubscriber, channel?: string) => () => void
+  getConnectedMirrorCount: (channel?: string) => number
+  getLatestSnapshot: (channel?: string) => StreamSnapshotEvent | null
+  setLatestSnapshot: (snapshot: StreamSnapshotEvent, channel?: string) => void
+  clearLatestSnapshot: (channel?: string) => void
+  emitStart: (data: StreamStartEvent, channel?: string) => void
+  emitChunk: (data: StreamChunkEvent, channel?: string) => void
+  emitDone: (data: StreamDoneEvent, channel?: string) => void
+  emitBrainUpdated: (data: BrainUpdatedEvent, channel?: string) => void
   reset: () => void
 }
 
@@ -75,65 +93,123 @@ export function formatSseEvent(event: StreamBusEvent["event"], data: unknown): s
 }
 
 function createStreamBus(): StreamBus {
-  const subscribers = new Set<StreamSubscriber>()
+  const channels = new Map<string, ChannelState>()
   const activeBuffers = new Map<string, ActiveStreamBuffer>()
-  let latestSnapshot: StreamSnapshotEvent | null = null
 
-  function broadcast(payload: StreamBusEvent) {
-    for (const listener of Array.from(subscribers)) {
-      try {
-        listener(payload)
-      } catch {
-        subscribers.delete(listener)
+  function getChannelKey(channel?: string): string {
+    return resolveStreamChannel(channel)
+  }
+
+  function getOrCreateChannel(channel?: string): ChannelState {
+    const key = getChannelKey(channel)
+    let state = channels.get(key)
+    if (!state) {
+      state = {
+        subscribers: new Set<StreamSubscriber>(),
+        latestSnapshot: null,
       }
+      channels.set(key, state)
+    }
+    return state
+  }
+
+  function pruneIfEmpty(key: string) {
+    const state = channels.get(key)
+    if (state && state.subscribers.size === 0 && state.latestSnapshot === null) {
+      channels.delete(key)
     }
   }
 
+  function broadcast(channelKey: string, payload: StreamBusEvent) {
+    const state = channels.get(channelKey)
+    if (!state) return
+    for (const listener of Array.from(state.subscribers)) {
+      try {
+        listener(payload)
+      } catch {
+        state.subscribers.delete(listener)
+      }
+    }
+    pruneIfEmpty(channelKey)
+  }
+
   return {
-    subscribe(listener) {
-      subscribers.add(listener)
+    subscribe(listener, channel) {
+      const key = getChannelKey(channel)
+      const state = getOrCreateChannel(key)
+      state.subscribers.add(listener)
       let active = true
       return () => {
         if (!active) return
         active = false
-        subscribers.delete(listener)
+        state.subscribers.delete(listener)
+        pruneIfEmpty(key)
       }
     },
 
-    getConnectedMirrorCount() {
-      return subscribers.size
+    getConnectedMirrorCount(channel) {
+      if (channel !== undefined) {
+        return channels.get(getChannelKey(channel))?.subscribers.size ?? 0
+      }
+      let total = 0
+      for (const state of channels.values()) {
+        total += state.subscribers.size
+      }
+      return total
     },
 
-    getLatestSnapshot() {
-      return latestSnapshot ? structuredClone(latestSnapshot) : null
+    getLatestSnapshot(channel) {
+      const snap = channels.get(getChannelKey(channel))?.latestSnapshot ?? null
+      return snap ? structuredClone(snap) : null
     },
 
-    setLatestSnapshot(snapshot) {
-      latestSnapshot = structuredClone(snapshot)
+    setLatestSnapshot(snapshot, channel) {
+      const state = getOrCreateChannel(channel)
+      state.latestSnapshot = structuredClone(snapshot)
     },
 
-    emitStart(data) {
+    clearLatestSnapshot(channel) {
+      if (channel === undefined) {
+        for (const [key, state] of Array.from(channels.entries())) {
+          state.latestSnapshot = null
+          pruneIfEmpty(key)
+        }
+        return
+      }
+      const key = getChannelKey(channel)
+      const state = channels.get(key)
+      if (state) {
+        state.latestSnapshot = null
+        pruneIfEmpty(key)
+      }
+    },
+
+    emitStart(data, channel) {
+      const key = getChannelKey(channel)
       // Bound in-flight buffers in case a stream disconnects before done
-      if (activeBuffers.size > 16) {
+      if (activeBuffers.size >= 16) {
         const oldestKey = activeBuffers.keys().next().value
         if (oldestKey) activeBuffers.delete(oldestKey)
       }
-      activeBuffers.set(data.id, { start: data, chunks: [] })
-      broadcast({ event: "start", data })
+      activeBuffers.set(data.id, { channel: key, start: data, chunks: [] })
+      broadcast(key, { event: "start", data })
     },
 
-    emitChunk(data) {
+    emitChunk(data, channel) {
       const buf = activeBuffers.get(data.id)
+      const key = buf?.channel ?? getChannelKey(channel)
       if (buf) {
         buf.chunks.push(data.chunk)
       }
-      broadcast({ event: "chunk", data })
+      broadcast(key, { event: "chunk", data })
     },
 
-    emitDone(data) {
+    emitDone(data, channel) {
       const buf = activeBuffers.get(data.id)
+      const key = buf?.channel ?? getChannelKey(channel)
       if (buf) {
-        latestSnapshot = {
+        const state = getOrCreateChannel(key)
+        state.latestSnapshot = {
           id: data.id,
           prompt: buf.start.prompt,
           studio: data.studio,
@@ -146,17 +222,17 @@ function createStreamBus(): StreamBus {
         }
         activeBuffers.delete(data.id)
       }
-      broadcast({ event: "done", data })
+      broadcast(key, { event: "done", data })
     },
 
-    emitBrainUpdated(data) {
-      broadcast({ event: "brain_updated", data })
+    emitBrainUpdated(data, channel) {
+      const key = getChannelKey(channel)
+      broadcast(key, { event: "brain_updated", data })
     },
 
     reset() {
-      subscribers.clear()
+      channels.clear()
       activeBuffers.clear()
-      latestSnapshot = null
     },
   }
 }

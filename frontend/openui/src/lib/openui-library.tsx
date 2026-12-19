@@ -2,28 +2,33 @@
 
 import { z } from "zod/v4"
 import { defineComponent } from "@openuidev/react-lang"
-import {
-  library as intelligentLibrary,
-  promptOptions as intelligentPromptOptions,
-} from "@openuidev/intelligent-ui-library"
+import { library as intelligentLibrary } from "@openuidev/intelligent-ui-library"
 
 import { WaitingOnMeBoard } from "@/components/studios/waiting-on-me-board"
 import { AccountBriefStudio } from "@/components/studios/account-brief-studio"
 import { DealHealthCockpit } from "@/components/studios/deal-health-cockpit"
 import { BaseDocWorkshop } from "@/components/studios/base-doc-workshop"
 import { WarmNetworkQueue } from "@/components/studios/warm-network-queue"
-import type {
-  AccountBrief,
-  AcquisitionMetric,
-  BaseDocument,
-  DealRecord,
-  FollowUpTone,
-  OpenQuestion,
-  PendingApproval,
-  RiskLevel,
-  WarmContact,
-  WorkflowStep,
+import {
+  BASE_DOC_SLUG_VALUES,
+  type AccountBrief,
+  type AcquisitionMetric,
+  type BaseDocSlug,
+  type BaseDocument,
+  type BuyingCommitteeMember,
+  type DealRecord,
+  type EvidenceQuote,
+  type FollowUpTone,
+  type OpenQuestion,
+  type PendingApproval,
+  type RiskLevel,
+  type WarmContact,
+  type WorkflowStep,
 } from "@/lib/types"
+
+const RiskLevelSchema = z.enum(["high", "medium", "low"]) satisfies z.ZodType<RiskLevel>
+const FollowUpToneSchema = z.enum(["Concise", "Warm", "Direct"]) satisfies z.ZodType<FollowUpTone>
+const BaseDocSlugSchema = z.enum(BASE_DOC_SLUG_VALUES) satisfies z.ZodType<BaseDocSlug>
 
 const PendingApprovalSchema = z.object({
   id: z.string(),
@@ -36,7 +41,7 @@ const PendingApprovalSchema = z.object({
   sourceLabel: z.string(),
   createdAt: z.string(),
   status: z.enum(["pending", "approved", "rejected", "deferred", "dismissed"]),
-})
+}) satisfies z.ZodType<PendingApproval>
 
 const OpenQuestionSchema = z.object({
   id: z.string(),
@@ -49,7 +54,7 @@ const OpenQuestionSchema = z.object({
   status: z.enum(["open", "answered"]),
   answer: z.string().optional(),
   answeredAt: z.string().optional(),
-})
+}) satisfies z.ZodType<OpenQuestion>
 
 const WorkflowStepSchema = z.object({
   id: z.string(),
@@ -59,7 +64,7 @@ const WorkflowStepSchema = z.object({
   owner: z.string(),
   dueDate: z.string(),
   status: z.enum(["due", "done"]),
-})
+}) satisfies z.ZodType<WorkflowStep>
 
 const BuyingCommitteeMemberSchema = z.object({
   id: z.string(),
@@ -68,7 +73,7 @@ const BuyingCommitteeMemberSchema = z.object({
   stance: z.enum(["Champion", "Supporter", "Neutral", "Blocker", "Evaluator"]),
   lastTouch: z.string(),
   note: z.string(),
-})
+}) satisfies z.ZodType<BuyingCommitteeMember>
 
 const EvidenceQuoteSchema = z.object({
   id: z.string(),
@@ -78,7 +83,7 @@ const EvidenceQuoteSchema = z.object({
   date: z.string(),
   source: z.string(),
   sourceType: z.enum(["call", "email", "slack", "crm"]),
-})
+}) satisfies z.ZodType<EvidenceQuote>
 
 const AccountBriefSchema = z.object({
   id: z.string(),
@@ -88,7 +93,7 @@ const AccountBriefSchema = z.object({
   arr: z.number(),
   stage: z.string(),
   healthScore: z.number(),
-  risk: z.enum(["high", "medium", "low"]),
+  risk: RiskLevelSchema,
   owner: z.string(),
   closeDate: z.string(),
   daysSinceLastTouch: z.number(),
@@ -97,7 +102,7 @@ const AccountBriefSchema = z.object({
   quotes: z.array(EvidenceQuoteSchema),
   objections: z.array(z.string()),
   nextSteps: z.array(z.string()),
-})
+}) satisfies z.ZodType<AccountBrief>
 
 const DealRecordSchema = z.object({
   id: z.string(),
@@ -105,14 +110,14 @@ const DealRecordSchema = z.object({
   stage: z.string(),
   arr: z.number(),
   healthScore: z.number(),
-  risk: z.enum(["high", "medium", "low"]),
+  risk: RiskLevelSchema,
   stalledDays: z.number(),
   owner: z.string(),
   closeDate: z.string(),
   riskReason: z.string(),
   recommendedAction: z.string(),
   interventionLogged: z.string().optional(),
-})
+}) satisfies z.ZodType<DealRecord>
 
 const AcquisitionMetricSchema = z.object({
   quarter: z.string(),
@@ -121,10 +126,10 @@ const AcquisitionMetricSchema = z.object({
   cacPaybackMonths: z.number(),
   ltvToCac: z.number(),
   winRatePct: z.number(),
-})
+}) satisfies z.ZodType<AcquisitionMetric>
 
 const BaseDocumentSchema = z.object({
-  slug: z.enum(["strategy", "icp", "market", "voice", "offer"]),
+  slug: BaseDocSlugSchema,
   title: z.string(),
   filePath: z.string(),
   appliesTo: z.array(z.string()),
@@ -133,7 +138,7 @@ const BaseDocumentSchema = z.object({
   updatedBy: z.string(),
   summary: z.string(),
   content: z.string(),
-})
+}) satisfies z.ZodType<BaseDocument>
 
 const WarmContactSchema = z.object({
   id: z.string(),
@@ -145,7 +150,7 @@ const WarmContactSchema = z.object({
   play: z.string(),
   reason: z.string(),
   source: z.string(),
-  defaultTone: z.enum(["Concise", "Warm", "Direct"]),
+  defaultTone: FollowUpToneSchema,
   drafts: z.object({
     Concise: z.string(),
     Warm: z.string(),
@@ -153,7 +158,7 @@ const WarmContactSchema = z.object({
   }),
   status: z.enum(["due", "sent"]),
   sentAt: z.string().optional(),
-})
+}) satisfies z.ZodType<WarmContact>
 
 export const WaitingOnMeBoardComponent = defineComponent({
   name: "WaitingOnMeBoard",
@@ -170,9 +175,9 @@ export const WaitingOnMeBoardComponent = defineComponent({
     <WaitingOnMeBoard
       heading={props.heading}
       subtitle={props.subtitle}
-      approvals={props.approvals as PendingApproval[]}
-      questions={props.questions as OpenQuestion[]}
-      workflowSteps={props.workflowSteps as WorkflowStep[]}
+      approvals={props.approvals}
+      questions={props.questions}
+      workflowSteps={props.workflowSteps}
     />
   ),
 })
@@ -188,7 +193,7 @@ export const AccountBriefStudioComponent = defineComponent({
   component: ({ props }) => (
     <AccountBriefStudio
       selectedAccountId={props.selectedAccountId}
-      accounts={props.accounts as AccountBrief[]}
+      accounts={props.accounts}
     />
   ),
 })
@@ -206,9 +211,9 @@ export const DealHealthCockpitComponent = defineComponent({
   component: ({ props }) => (
     <DealHealthCockpit
       heading={props.heading}
-      deals={props.deals as DealRecord[]}
-      economics={props.economics as AcquisitionMetric[]}
-      defaultRiskFilter={(props.defaultRiskFilter ?? "all") as "all" | RiskLevel}
+      deals={props.deals}
+      economics={props.economics}
+      defaultRiskFilter={props.defaultRiskFilter ?? "all"}
     />
   ),
 })
@@ -218,13 +223,13 @@ export const BaseDocWorkshopComponent = defineComponent({
   description:
     "Interactive review and inline Markdown editor for GTM Brain's 5 base documents (Strategy, ICP, Market, Tone of voice, Offer).",
   props: z.object({
-    activeSlug: z.enum(["strategy", "icp", "market", "voice", "offer"]).optional(),
+    activeSlug: BaseDocSlugSchema.optional(),
     documents: z.array(BaseDocumentSchema),
   }),
   component: ({ props }) => (
     <BaseDocWorkshop
-      activeSlug={props.activeSlug as BaseDocument["slug"] | undefined}
-      documents={props.documents as BaseDocument[]}
+      activeSlug={props.activeSlug}
+      documents={props.documents}
     />
   ),
 })
@@ -237,14 +242,14 @@ export const WarmNetworkQueueComponent = defineComponent({
     heading: z.string(),
     voiceSummary: z.string(),
     contacts: z.array(WarmContactSchema),
-    defaultTone: z.enum(["Concise", "Warm", "Direct"]).optional(),
+    defaultTone: FollowUpToneSchema.optional(),
   }),
   component: ({ props }) => (
     <WarmNetworkQueue
       heading={props.heading}
       voiceSummary={props.voiceSummary}
-      contacts={props.contacts as WarmContact[]}
-      defaultTone={(props.defaultTone ?? "Concise") as FollowUpTone}
+      contacts={props.contacts}
+      defaultTone={props.defaultTone ?? "Concise"}
     />
   ),
 })
@@ -260,18 +265,3 @@ export const gtmOpenUILibrary = intelligentLibrary.extend({
     ],
   },
 })
-
-export const library = gtmOpenUILibrary
-
-export const gtmPromptOptions = {
-  ...intelligentPromptOptions,
-  additionalRules: [
-    ...(intelligentPromptOptions.additionalRules ?? []),
-    "When the user asks what is waiting on them, approvals, or open questions, render Col([WaitingOnMeBoard(...)]) grounded in the BrainSnapshot JSON.",
-    "When the user asks for an account brief (for example 'brief me on Acme Retail'), render Col([AccountBriefStudio(selectedAccountId, accounts)]) using real quotes and buying committee records from the BrainSnapshot.",
-    "When the user asks about deal health, pipeline risk, stalled deals, or CAC payback, render Col([DealHealthCockpit(...)]) using the live deals and economics records.",
-    "When the user asks to review or edit base documents (Strategy, ICP, Market, Tone of voice, Offer), render Col([BaseDocWorkshop(activeSlug, documents)]).",
-    "When the user asks for warm-network follow-ups or outreach drafts, render Col([WarmNetworkQueue(...)]) grounded in voice.md.",
-    "For ad-hoc analytical questions (for example comparing segments, listing objections, or summarizing pipeline tradeoffs), compose standard Intelligent UI components (Col, Row, Card, Title, Text, Badge, Table, Chart, Quote, List) directly from the BrainSnapshot.",
-  ],
-}

@@ -15,13 +15,13 @@ import { POST as postLegacyActions } from "@/app/api/actions/route"
 import { POST as postStructuredActions } from "@/app/api/brain/actions/route"
 import { GET as getBrain } from "@/app/api/brain/route"
 import { loadBrainSnapshot } from "@/lib/brain-adapter"
+import { executeStructuredBrainAction } from "@/lib/brain-actions"
 import {
-  executeStructuredBrainAction,
   OPENUI_STATE_FILENAME,
   resetDemoOverlay,
   validateBaseDocSlug,
-  ValidationError,
-} from "@/lib/brain-actions"
+} from "@/lib/brain-overlay"
+import { ValidationError } from "@/lib/errors"
 import { resetDemoBrainState } from "@/lib/demo-brain"
 import { streamBus, type StreamBusEvent } from "@/lib/stream-bus"
 
@@ -459,5 +459,58 @@ describe("structured brain actions persistence, path-traversal guard, and SSE br
     expect(reloaded.approvals.find((a) => a.id === propId)?.status).toBe("approved")
     expect(reloaded.counts.pendingApprovals).toBe(0)
     expect(reloaded.questions.find((q) => q.id === "q-local-99")).toBeUndefined()
+  })
+
+  it("serializes concurrent POST /api/brain/actions mutations without losing overlay or JSONL updates", async () => {
+    const root = createLayout4Brain("gtm-openui-concurrent-")
+    tempDirs.push(root)
+    mkdirSync(join(root, "workflows"), { recursive: true })
+    writeFileSync(join(root, "configuration", "proposals", "p1.md"), "# Proposal 1\n")
+    writeFileSync(join(root, "configuration", "proposals", "p2.md"), "# Proposal 2\n")
+    writeFileSync(join(root, "workflows", "step-a.md"), "# Step A\n")
+    writeFileSync(join(root, "workflows", "step-b.md"), "# Step B\n")
+
+    const makeReq = (body: Record<string, unknown>) =>
+      postStructuredActions(
+        new Request("http://127.0.0.1:3000/api/brain/actions", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Host: "127.0.0.1:3000" },
+          body: JSON.stringify({ ...body, brainDir: root }),
+        })
+      )
+
+    const responses = await Promise.all([
+      makeReq({ type: "approval.resolve", id: "prop-p1-md", decision: "approved" }),
+      makeReq({ type: "approval.resolve", id: "prop-p2-md", decision: "deferred" }),
+      makeReq({ type: "question.answer", id: "q-c1", answer: "Answer one" }),
+      makeReq({ type: "question.answer", id: "q-c2", answer: "Answer two" }),
+      makeReq({ type: "workflow.complete", id: "wf-step-a", completed: true }),
+      makeReq({ type: "workflow.complete", id: "wf-step-b", completed: true }),
+      makeReq({ type: "baseDoc.save", slug: "icp", content: "# ICP\n\nMid-market ops teams." }),
+      makeReq({ type: "warmQueue.markSent", id: "wq-1", tone: "Warm", message: "Quick check-in" }),
+    ])
+
+    for (const res of responses) {
+      expect(res.status).toBe(200)
+    }
+
+    const overlay = JSON.parse(readFileSync(join(root, OPENUI_STATE_FILENAME), "utf8")) as {
+      approvals: Record<string, { decision: string }>
+      questions: Record<string, { answer: string }>
+      workflows: Record<string, { status: string }>
+      baseDocs: Record<string, { content: string }>
+      warmQueue: Record<string, { status: string }>
+    }
+    expect(overlay.approvals["prop-p1-md"]?.decision).toBe("approved")
+    expect(overlay.approvals["prop-p2-md"]?.decision).toBe("deferred")
+    expect(overlay.questions["q-c1"]?.answer).toBe("Answer one")
+    expect(overlay.questions["q-c2"]?.answer).toBe("Answer two")
+    expect(overlay.workflows["wf-step-a"]?.status).toBe("done")
+    expect(overlay.workflows["wf-step-b"]?.status).toBe("done")
+    expect(overlay.baseDocs.icp?.content).toContain("Mid-market ops teams.")
+    expect(overlay.warmQueue["wq-1"]?.status).toBe("sent")
+
+    const records = readAllJsonlRecords(root)
+    expect(records.length).toBeGreaterThanOrEqual(7)
   })
 })

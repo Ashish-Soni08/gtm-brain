@@ -1,10 +1,12 @@
 import * as React from "react"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createAgent } from "@ui-sdk/react/agent"
 import { describe, expect, it } from "vitest"
 
+import { BaseDocWorkshop } from "@/components/studios/base-doc-workshop"
 import { DealHealthCockpit } from "@/components/studios/deal-health-cockpit"
 import { WarmNetworkQueue } from "@/components/studios/warm-network-queue"
+import { WorkspaceActionProvider } from "@/components/studios/workspace-action-context"
 import { planUiAgentCommand, type AgentSnapshotEntry } from "@/lib/agent-planner"
 import { getDemoBrainState } from "@/lib/demo-brain"
 
@@ -62,5 +64,62 @@ describe("createAgent UI steering and accessibility", () => {
 
     const editor = screen.getByLabelText("Draft message for Anna Lind") as HTMLTextAreaElement
     expect(editor.value).toContain("Confirm if we should lock Thursday")
+  })
+
+  it("derives account candidates from the live snapshot rather than hardcoded demo accounts", () => {
+    const entries: AgentSnapshotEntry[] = [
+      {
+        ref: "sel-1",
+        component: "select",
+        label: "Account selector",
+        actions: ["setValue"],
+        items: [{ value: "nordic-robotics", label: "Nordic Robotics" }],
+      },
+    ]
+
+    const customPlan = planUiAgentCommand(
+      "switch to Nordic Robotics",
+      entries,
+      ["Nordic Robotics"]
+    )
+    expect(customPlan.matched).toBe(true)
+    expect(customPlan.steps).toEqual([
+      { ref: "sel-1", action: "setValue", args: ["Nordic Robotics"] },
+    ])
+
+    // Demo account names are not matched when absent from the live brain
+    const nonexistentPlan = planUiAgentCommand(
+      "brief me on Acme Retail",
+      entries,
+      ["Nordic Robotics"]
+    )
+    expect(nonexistentPlan.matched).toBe(false)
+    expect(nonexistentPlan.summary).toContain("Asked OpenUI")
+  })
+
+  it("surfaces save failure in BaseDocWorkshop instead of falsely showing Saved to brain", async () => {
+    render(
+      <WorkspaceActionProvider
+        value={{
+          snapshot,
+          busyAction: null,
+          lastNotice: null,
+          dispatchAction: async () => false,
+          openPrompt: () => {},
+        }}
+      >
+        <BaseDocWorkshop activeSlug="strategy" documents={snapshot.baseDocs} />
+      </WorkspaceActionProvider>
+    )
+
+    const textarea = screen.getByLabelText("Strategy document editor") as HTMLTextAreaElement
+    fireEvent.change(textarea, { target: { value: "# Strategy\n\nEdited draft." } })
+    const saveBtn = screen.getByLabelText("Save Strategy to Brain")
+    fireEvent.click(saveBtn)
+
+    await waitFor(() => {
+      expect(screen.getByText("Save failed")).toBeTruthy()
+    })
+    expect(screen.queryByText("Saved to brain")).toBeNull()
   })
 })

@@ -5,7 +5,7 @@ import { resetDemoBrainState } from "@/lib/demo-brain"
 import { ValidationError } from "@/lib/errors"
 import { getPublicLiveProviderInfo } from "@/lib/live-providers"
 import { guardApiRequest } from "@/lib/request-guard"
-import { streamBus } from "@/lib/stream-bus"
+import { DEMO_STREAM_CHANNEL, resolveStreamChannel, streamBus } from "@/lib/stream-bus"
 
 export async function GET(request: Request) {
   const denied = guardApiRequest(request)
@@ -24,7 +24,9 @@ export async function GET(request: Request) {
       ok: true,
       snapshot,
       liveProvider: getPublicLiveProviderInfo(),
-      connectedMirrors: streamBus.getConnectedMirrorCount(),
+      connectedMirrors: streamBus.getConnectedMirrorCount(
+        resolveStreamChannel(snapshot.brainDir)
+      ),
     })
   } catch (error) {
     const message =
@@ -49,13 +51,14 @@ export async function POST(request: Request) {
 
     if (body.action === "reset_demo") {
       resetDemoOverlay()
+      streamBus.clearLatestSnapshot(DEMO_STREAM_CHANNEL)
       const snapshot = resetDemoBrainState()
       return NextResponse.json({
         ok: true,
         message: "Demo Brain reset to initial snapshot.",
         snapshot,
         liveProvider: getPublicLiveProviderInfo(),
-        connectedMirrors: streamBus.getConnectedMirrorCount(),
+        connectedMirrors: streamBus.getConnectedMirrorCount(DEMO_STREAM_CHANNEL),
       })
     }
 
@@ -65,6 +68,8 @@ export async function POST(request: Request) {
       brainDir: validatedDir,
       forceDemo: body.mode === "demo",
     })
+    const targetChannel = resolveStreamChannel(snapshot.brainDir)
+    streamBus.clearLatestSnapshot()
 
     return NextResponse.json({
       ok: true,
@@ -74,7 +79,7 @@ export async function POST(request: Request) {
           : "Switched to zero-setup Demo Brain.",
       snapshot,
       liveProvider: getPublicLiveProviderInfo(),
-      connectedMirrors: streamBus.getConnectedMirrorCount(),
+      connectedMirrors: streamBus.getConnectedMirrorCount(targetChannel),
     })
   } catch (error) {
     const message =

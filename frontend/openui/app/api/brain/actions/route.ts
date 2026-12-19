@@ -1,10 +1,10 @@
 import { NextResponse } from "next/server"
 
 import {
-  executeStructuredBrainAction,
-  ValidationError,
+  executeStructuredBrainActionSerialized,
   type StructuredBrainAction,
 } from "@/lib/brain-actions"
+import { ValidationError } from "@/lib/errors"
 import { guardApiRequest } from "@/lib/request-guard"
 
 export const dynamic = "force-dynamic"
@@ -22,7 +22,7 @@ export async function POST(request: Request) {
       )
     }
 
-    const result = executeStructuredBrainAction(payload)
+    const result = await executeStructuredBrainActionSerialized(payload)
     return NextResponse.json(result)
   } catch (error) {
     const message =

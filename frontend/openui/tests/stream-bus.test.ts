@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
+import { GET as getStreamLive } from "@/app/api/stream/live/route"
+import { executeStructuredBrainAction } from "@/lib/brain-actions"
 import { formatSseEvent, streamBus, type StreamBusEvent } from "@/lib/stream-bus"
 
 describe("dual-surface streamBus pub/sub, replay, and cleanup", () => {
@@ -80,5 +82,84 @@ describe("dual-surface streamBus pub/sub, replay, and cleanup", () => {
   it("formats SSE frames cleanly", () => {
     const frame = formatSseEvent("chunk", { id: "s1", chunk: "root = Col([])" })
     expect(frame).toBe('event: chunk\ndata: {"id":"s1","chunk":"root = Col([])"}\n\n')
+  })
+
+  it("isolates SSE streams and snapshots per brainDir channel and clears snapshot on reset", async () => {
+    const alphaEvents: StreamBusEvent[] = []
+    const betaEvents: StreamBusEvent[] = []
+    const demoEvents: StreamBusEvent[] = []
+
+    const unsubA = streamBus.subscribe((ev) => alphaEvents.push(ev), "/tmp/brain-alpha")
+    const unsubB = streamBus.subscribe((ev) => betaEvents.push(ev), "/tmp/brain-beta")
+    const unsubDemo = streamBus.subscribe((ev) => demoEvents.push(ev), "demo")
+
+    expect(streamBus.getConnectedMirrorCount("/tmp/brain-alpha")).toBe(1)
+    expect(streamBus.getConnectedMirrorCount("/tmp/brain-beta")).toBe(1)
+    expect(streamBus.getConnectedMirrorCount("demo")).toBe(1)
+    expect(streamBus.getConnectedMirrorCount()).toBe(3)
+
+    streamBus.emitStart(
+      {
+        id: "alpha-stream",
+        prompt: "Private alpha prompt",
+        studio: "account-brief",
+        provider: "demo",
+        model: null,
+        timestamp: "2026-12-19T00:00:00Z",
+      },
+      "/tmp/brain-alpha"
+    )
+    streamBus.emitChunk({ id: "alpha-stream", chunk: 'root = Text("alpha-secret")' })
+    streamBus.emitDone({
+      id: "alpha-stream",
+      studio: "account-brief",
+      provider: "demo",
+      model: null,
+      retried: false,
+      usedFallback: false,
+      totalBytes: 27,
+      timestamp: "2026-12-19T00:00:01Z",
+    })
+
+    expect(alphaEvents.map((e) => e.event)).toEqual(["start", "chunk", "done"])
+    expect(betaEvents).toHaveLength(0)
+    expect(demoEvents).toHaveLength(0)
+
+    expect(streamBus.getLatestSnapshot("/tmp/brain-alpha")?.program).toContain("alpha-secret")
+    expect(streamBus.getLatestSnapshot("/tmp/brain-beta")).toBeNull()
+    expect(streamBus.getLatestSnapshot("demo")).toBeNull()
+
+    // Demo snapshot clears on demo.reset without touching unrelated channels
+    streamBus.setLatestSnapshot(
+      {
+        id: "demo-snap",
+        prompt: "Demo prompt",
+        studio: "deal-health",
+        provider: "demo",
+        model: null,
+        program: 'root = Text("demo")',
+        retried: false,
+        usedFallback: false,
+        timestamp: "2026-12-19T00:00:02Z",
+      },
+      "demo"
+    )
+    expect(streamBus.getLatestSnapshot("demo")).not.toBeNull()
+    executeStructuredBrainAction({ type: "demo.reset" })
+    expect(streamBus.getLatestSnapshot("demo")).toBeNull()
+    expect(streamBus.getLatestSnapshot("/tmp/brain-alpha")?.id).toBe("alpha-stream")
+
+    // Invalid explicit brainDir on /api/stream/live returns HTTP 400
+    const badLive = await getStreamLive(
+      new Request("http://127.0.0.1:3000/api/stream/live?brainDir=/tmp/definitely-not-a-brain", {
+        method: "GET",
+        headers: { Host: "127.0.0.1:3000" },
+      })
+    )
+    expect(badLive.status).toBe(400)
+
+    unsubA()
+    unsubB()
+    unsubDemo()
   })
 })

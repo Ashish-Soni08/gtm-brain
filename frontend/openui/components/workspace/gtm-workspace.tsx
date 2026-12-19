@@ -304,21 +304,30 @@ export function GtmWorkspace({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
         })
-        const data = (await res.json()) as {
-          ok: boolean
-          message: string
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean
+          message?: string
           snapshot?: BrainSnapshot
+        } | null
+        const succeeded = res.ok && Boolean(data?.ok)
+        if (!succeeded) {
+          showTransientNotice(
+            data?.message || `Action failed to persist (HTTP ${res.status}).`
+          )
+          return false
         }
-        if (data.snapshot) {
+        if (data?.snapshot) {
           setSnapshot(data.snapshot)
         }
-        if (data.message) {
+        if (data?.message) {
           showTransientNotice(data.message)
         }
+        return true
       } catch (err) {
         showTransientNotice(
           err instanceof Error ? err.message : "Action failed to persist."
         )
+        return false
       } finally {
         setBusyAction(null)
       }
@@ -335,7 +344,11 @@ export function GtmWorkspace({
     const entries: AgentSnapshotEntry[] = bridge
       ? (bridge.snapshot() as AgentSnapshotEntry[])
       : []
-    const plan = planUiAgentCommand(cmd, entries)
+    const plan = planUiAgentCommand(
+      cmd,
+      entries,
+      snapshot.accounts.map((a) => a.name)
+    )
 
     if (plan.matched && bridge && plan.steps.length > 0) {
       const result = await bridge.act({ steps: plan.steps })

@@ -1,4 +1,4 @@
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::thread;
 use std::time::Duration;
 
@@ -10,6 +10,8 @@ use crate::actions::BrainActionPayload;
 
 /// Maximum bytes accepted for a single SSE line (256 KiB cap prevents unbounded OOM).
 pub const MAX_RELAY_LINE_BYTES: usize = 256 * 1024;
+/// Maximum bytes drained from `POST /api/chat` streaming response (2 MiB cap prevents OOM).
+pub const MAX_CHAT_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const ACTION_TIMEOUT: Duration = Duration::from_secs(20);
 const RECONNECT_DELAY: Duration = Duration::from_millis(1500);
@@ -315,9 +317,20 @@ pub fn send_chat_prompt(
 
         match res {
             Ok(resp) => {
-                // Drain the streaming response so Next.js finishes emitting all SSE chunks.
-                let _ = resp.into_body().read_to_string();
-                let _ = tx.send_blocking(Ok("Synced prompt across Web + Native GPUI".into()));
+                let studio_hdr = resp
+                    .headers()
+                    .get("x-gtm-studio")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                // Drain the streaming response with a hard byte cap so Next.js finishes emitting SSE chunks safely.
+                let _ = drain_bounded(resp.into_body().into_reader(), MAX_CHAT_RESPONSE_BYTES);
+                let msg = match studio_hdr {
+                    Some(st) => format!("Synced {st} across Web + Native GPUI"),
+                    None => "Synced prompt across Web + Native GPUI".into(),
+                };
+                let _ = tx.send_blocking(Ok(msg));
             }
             Err(err) => {
                 let _ = tx.send_blocking(Err(format!("POST /api/chat failed: {err}")));
@@ -373,6 +386,20 @@ pub fn send_brain_action(
     });
 
     rx
+}
+
+/// Drain up to `max_bytes` from a reader without unbounded allocation.
+pub fn drain_bounded<R: Read>(reader: R, max_bytes: usize) -> std::io::Result<usize> {
+    let mut limited = reader.take(max_bytes as u64);
+    let mut scratch = [0u8; 8192];
+    let mut total = 0usize;
+    loop {
+        let n = limited.read(&mut scratch)?;
+        if n == 0 {
+            return Ok(total);
+        }
+        total += n;
+    }
 }
 
 fn read_bounded_line<R: BufRead>(
