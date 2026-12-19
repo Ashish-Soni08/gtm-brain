@@ -2,7 +2,9 @@ use gpui_openui::{ComponentRegistry, DesignSystemId, OpenUIComponentProps, OpenU
 use gtm_brain_gpui::actions::{BrainActionPayload, noop_action_dispatcher};
 use gtm_brain_gpui::app::DesktopCliArgs;
 use gtm_brain_gpui::offline::{StudioKind, offline_program};
-use gtm_brain_gpui::relay::{RelayEvent, normalize_server_url, parse_sse_frame};
+use gtm_brain_gpui::relay::{
+    RelayEvent, bearer_header_value, normalize_server_url, parse_sse_frame,
+};
 use gtm_brain_gpui::studios::{
     AccountBriefStudioProps, BaseDocWorkshopProps, CaptionProps, ChartProps,
     DealHealthCockpitProps, QuoteProps, WaitingOnMeBoardProps, WarmNetworkQueueProps,
@@ -236,4 +238,28 @@ fn cli_args_and_url_normalization_parse_correctly() {
         normalize_server_url("http://localhost:3000/"),
         "http://localhost:3000"
     );
+}
+
+#[test]
+fn api_token_config_and_bearer_header_work() {
+    assert_eq!(bearer_header_value(None), None);
+    assert_eq!(bearer_header_value(Some("")), None);
+    assert_eq!(bearer_header_value(Some("   ")), None);
+    assert_eq!(
+        bearer_header_value(Some("  gtm-secret-token  ")),
+        Some("Bearer gtm-secret-token".to_string())
+    );
+
+    let from_env = DesktopCliArgs::parse_from_with_env(&[], Some("env-token-123"));
+    assert_eq!(from_env.api_token.as_deref(), Some("env-token-123"));
+
+    let args: Vec<String> = ["--token", "cli-token-456"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let overridden = DesktopCliArgs::parse_from_with_env(&args, Some("env-token-123"));
+    assert_eq!(overridden.api_token.as_deref(), Some("cli-token-456"));
+
+    let empty_env = DesktopCliArgs::parse_from_with_env(&[], Some("   "));
+    assert_eq!(empty_env.api_token, None);
 }

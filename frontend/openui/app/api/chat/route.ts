@@ -1,10 +1,13 @@
-import { loadBrainSnapshot } from "@/lib/brain-adapter"
+import { NextResponse } from "next/server"
+import { loadBrainSnapshot, resolveValidatedBrainDir } from "@/lib/brain-adapter"
+import { ValidationError } from "@/lib/errors"
 import {
   buildLiveSystemPrompt,
   resolveLiveProvider,
   sanitizeProviderError,
   type LiveProviderConfig,
 } from "@/lib/live-providers"
+import { guardApiRequest } from "@/lib/request-guard"
 import {
   buildProgramForStudio,
   detectStudioFromPrompt,
@@ -116,6 +119,9 @@ function streamOpenUIText(
 }
 
 export async function POST(request: Request) {
+  const denied = guardApiRequest(request)
+  if (denied) return denied
+
   const body = (await request.json().catch(() => ({}))) as {
     prompt?: string
     studio?: WorkspaceStudioId
@@ -126,8 +132,19 @@ export async function POST(request: Request) {
     preferDemoStream?: boolean
   }
 
+  let validatedDir: string | null = null
+  try {
+    validatedDir =
+      body.mode === "demo" ? null : resolveValidatedBrainDir(body.brainDir ?? null)
+  } catch (error) {
+    if (error instanceof ValidationError) {
+      return NextResponse.json({ ok: false, message: error.message }, { status: 400 })
+    }
+    throw error
+  }
+
   const snapshot = loadBrainSnapshot({
-    brainDir: body.brainDir ?? null,
+    brainDir: validatedDir,
     forceDemo: body.mode === "demo",
   })
 

@@ -8,7 +8,10 @@ import {
 import { join, relative, resolve, sep } from "node:path"
 
 import { recomputeCounts } from "./demo-brain"
-import type { BaseDocument, BrainSnapshot, FollowUpTone } from "./types"
+import { ValidationError } from "./errors"
+import type { BaseDocument, BrainSnapshot, FollowUpTone, WorkflowStep } from "./types"
+
+export { ValidationError }
 
 export type ApprovalDecision = "approved" | "deferred" | "dismissed"
 
@@ -16,6 +19,8 @@ export interface BrainStateOverlay {
   approvals: Record<string, { decision: ApprovalDecision; updatedAt: string }>
   questions: Record<string, { answer: string; answeredAt: string }>
   workflows: Record<string, { status: "due" | "done"; updatedAt: string }>
+  addedWorkflowSteps: WorkflowStep[]
+  dealInterventions: Record<string, { action: string; loggedAt: string }>
   baseDocs: Record<string, { content: string; updatedAt: string }>
   warmQueue: Record<
     string,
@@ -40,6 +45,8 @@ export function createEmptyOverlay(): BrainStateOverlay {
     approvals: {},
     questions: {},
     workflows: {},
+    addedWorkflowSteps: [],
+    dealInterventions: {},
     baseDocs: {},
     warmQueue: {},
     recentActivity: [],
@@ -68,7 +75,7 @@ export function validateBaseDocSlug(
   baseDir?: string
 ): BaseDocument["slug"] {
   if (typeof slug !== "string") {
-    throw new Error("Base document slug must be a string.")
+    throw new ValidationError("Base document slug must be a string.")
   }
   const trimmed = slug.trim()
   if (
@@ -79,12 +86,12 @@ export function validateBaseDocSlug(
     trimmed.includes("\0") ||
     !/^[a-z0-9-]+$/.test(trimmed)
   ) {
-    throw new Error(
+    throw new ValidationError(
       `Invalid base document slug "${slug}": path traversal or illegal characters rejected.`
     )
   }
   if (!ALLOWED_BASE_DOC_SLUGS.has(trimmed as BaseDocument["slug"])) {
-    throw new Error(
+    throw new ValidationError(
       `Unsupported base document slug "${trimmed}". Allowed: ${Array.from(ALLOWED_BASE_DOC_SLUGS).join(", ")}.`
     )
   }
@@ -93,7 +100,7 @@ export function validateBaseDocSlug(
     const targetPath = resolve(resolvedBase, `${trimmed}.md`)
     const rel = relative(resolvedBase, targetPath)
     if (rel.startsWith("..") || rel.includes(sep)) {
-      throw new Error(`Resolved path for "${trimmed}" escapes base directory.`)
+      throw new ValidationError(`Resolved path for "${trimmed}" escapes base directory.`)
     }
   }
   return trimmed as BaseDocument["slug"]
@@ -108,6 +115,10 @@ export function readLocalOverlay(brainDir: string): BrainStateOverlay {
       approvals: parsed.approvals ?? {},
       questions: parsed.questions ?? {},
       workflows: parsed.workflows ?? {},
+      addedWorkflowSteps: Array.isArray(parsed.addedWorkflowSteps)
+        ? parsed.addedWorkflowSteps
+        : [],
+      dealInterventions: parsed.dealInterventions ?? {},
       baseDocs: parsed.baseDocs ?? {},
       warmQueue: parsed.warmQueue ?? {},
       recentActivity: Array.isArray(parsed.recentActivity) ? parsed.recentActivity : [],
@@ -150,10 +161,27 @@ export function applyOverlayToSnapshot(
     }
   }
 
+  if (overlay.addedWorkflowSteps.length > 0) {
+    const existingStepIds = new Set(next.workflowSteps.map((s) => s.id))
+    const newSteps = overlay.addedWorkflowSteps
+      .filter((s) => !existingStepIds.has(s.id))
+      .map((s) => ({ ...s }))
+    next.workflowSteps = [...newSteps, ...next.workflowSteps]
+  }
+
   for (const step of next.workflowSteps) {
     const entry = overlay.workflows[step.id]
     if (entry) {
       step.status = entry.status
+    }
+  }
+
+  for (const deal of next.deals) {
+    const entry = overlay.dealInterventions[deal.id]
+    if (entry) {
+      deal.interventionLogged = `${entry.action} (${entry.loggedAt})`
+      deal.healthScore = Math.min(95, deal.healthScore + 8)
+      if (deal.risk === "high") deal.risk = "medium"
     }
   }
 
@@ -190,12 +218,21 @@ export function applyOverlayToSnapshot(
     next.updatedAt = overlay.updatedAt
   }
 
-  const resolvedApprovalsCount = Object.values(overlay.approvals).filter(
-    (a) => a.decision === "approved"
-  ).length
-  const answeredCount = Object.keys(overlay.questions).length
-  const sentCount = Object.keys(overlay.warmQueue).length
-  next.counts.memories += resolvedApprovalsCount + answeredCount + sentCount
+  if (snapshot.mode === "demo") {
+    const resolvedApprovalsCount = Object.values(overlay.approvals).filter(
+      (a) => a.decision === "approved"
+    ).length
+    const answeredCount = Object.keys(overlay.questions).length
+    const sentCount = Object.keys(overlay.warmQueue).length
+    const nextStepsCount = overlay.addedWorkflowSteps.length
+    const interventionsCount = Object.keys(overlay.dealInterventions).length
+    next.counts.memories +=
+      resolvedApprovalsCount +
+      answeredCount +
+      sentCount +
+      nextStepsCount +
+      interventionsCount
+  }
 
   return recomputeCounts(next)
 }

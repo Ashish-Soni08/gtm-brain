@@ -1,5 +1,6 @@
 import { loadBrainSnapshot } from "@/lib/brain-adapter"
 import { buildWaitingOnMeProgram } from "@/lib/openui-programs"
+import { guardApiRequest } from "@/lib/request-guard"
 import { formatSseEvent, streamBus } from "@/lib/stream-bus"
 
 export const dynamic = "force-dynamic"
@@ -7,6 +8,9 @@ export const dynamic = "force-dynamic"
 const KEEPALIVE_INTERVAL_MS = 15_000
 
 export async function GET(request: Request) {
+  const denied = guardApiRequest(request)
+  if (denied) return denied
+
   const encoder = new TextEncoder()
   let unsubscribe: (() => void) | null = null
   let keepaliveTimer: ReturnType<typeof setInterval> | null = null

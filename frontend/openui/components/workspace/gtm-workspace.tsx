@@ -248,36 +248,28 @@ export function GtmWorkspace({
       setBusyAction(action.type)
       try {
         const brainDir = snapshot.brainDir ?? undefined
-        let endpoint = "/api/actions"
         let body: Record<string, unknown>
 
         switch (action.type) {
           case "approve_memory":
-            endpoint = "/api/brain/actions"
             body = { type: "approval.resolve", id: action.id, decision: "approved", brainDir }
             break
           case "defer_memory":
-            endpoint = "/api/brain/actions"
             body = { type: "approval.resolve", id: action.id, decision: "deferred", brainDir }
             break
           case "reject_memory":
-            endpoint = "/api/brain/actions"
             body = { type: "approval.resolve", id: action.id, decision: "dismissed", brainDir }
             break
           case "answer_question":
-            endpoint = "/api/brain/actions"
             body = { type: "question.answer", id: action.id, answer: action.answer, brainDir }
             break
           case "complete_workflow_step":
-            endpoint = "/api/brain/actions"
             body = { type: "workflow.complete", id: action.id, brainDir }
             break
           case "save_base_doc":
-            endpoint = "/api/brain/actions"
             body = { type: "baseDoc.save", slug: action.slug, content: action.content, brainDir }
             break
           case "mark_followup_sent":
-            endpoint = "/api/brain/actions"
             body = {
               type: "warmQueue.markSent",
               id: action.id,
@@ -286,16 +278,28 @@ export function GtmWorkspace({
               brainDir,
             }
             break
-          case "reset_demo":
-            endpoint = "/api/brain/actions"
-            body = { type: "demo.reset" }
+          case "log_account_next_step":
+            body = {
+              type: "account.logNextStep",
+              accountId: action.accountId,
+              step: action.step,
+              brainDir,
+            }
             break
-          default:
-            body = { ...action, brainDir }
+          case "log_deal_intervention":
+            body = {
+              type: "deal.logIntervention",
+              dealId: action.dealId,
+              action: action.action,
+              brainDir,
+            }
+            break
+          case "reset_demo":
+            body = { type: "demo.reset" }
             break
         }
 
-        const res = await fetch(endpoint, {
+        const res = await fetch("/api/brain/actions", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(body),
@@ -382,6 +386,8 @@ export function GtmWorkspace({
       showTransientNotice(data.message)
       setShowBrainSource(false)
       await streamStudioOrPrompt({ studio: activeStudio === "custom" ? "waiting-on-me" : activeStudio })
+    } else if (data.message) {
+      showTransientNotice(data.message)
     }
   }
 

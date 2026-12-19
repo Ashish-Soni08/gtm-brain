@@ -23,6 +23,7 @@ const MAX_EVENT_LOG: usize = 12;
 #[derive(Debug, Clone, PartialEq)]
 pub struct DesktopCliArgs {
     pub server_url: String,
+    pub api_token: Option<String>,
     pub offline: bool,
     pub studio: StudioKind,
     pub studio_explicit: bool,
@@ -36,6 +37,7 @@ impl Default for DesktopCliArgs {
     fn default() -> Self {
         Self {
             server_url: "http://localhost:3000".into(),
+            api_token: None,
             offline: false,
             studio: StudioKind::WaitingOnMe,
             studio_explicit: false,
@@ -50,17 +52,37 @@ impl Default for DesktopCliArgs {
 impl DesktopCliArgs {
     pub fn from_env() -> Self {
         let args: Vec<String> = env::args().skip(1).collect();
-        Self::parse_from(&args)
+        let env_token = env::var("GTM_API_TOKEN").ok();
+        Self::parse_from_with_env(&args, env_token.as_deref())
     }
 
     pub fn parse_from(args: &[String]) -> Self {
-        let mut cfg = Self::default();
+        Self::parse_from_with_env(args, None)
+    }
+
+    pub fn parse_from_with_env(args: &[String], env_token: Option<&str>) -> Self {
+        let mut cfg = Self {
+            api_token: env_token
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string),
+            ..Self::default()
+        };
         let mut i = 0;
         while i < args.len() {
             match args[i].as_str() {
                 "--server" if i + 1 < args.len() => {
                     i += 1;
                     cfg.server_url = normalize_server_url(&args[i]);
+                }
+                "--token" if i + 1 < args.len() => {
+                    i += 1;
+                    let trimmed = args[i].trim();
+                    cfg.api_token = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    };
                 }
                 "--offline" => {
                     cfg.offline = true;
@@ -196,7 +218,7 @@ impl GtmBrainDesktopApp {
 
         // Start background SSE live mirror subscriber when running in live dual-surface mode.
         if !args.offline {
-            let relay_rx = spawn_live_relay(args.server_url.clone());
+            let relay_rx = spawn_live_relay(args.server_url.clone(), args.api_token.clone());
             cx.spawn(async move |this, cx| {
                 while let Ok(event) = relay_rx.recv().await {
                     let res = this.update(cx, |app, cx| {
@@ -269,7 +291,12 @@ impl GtmBrainDesktopApp {
             .unwrap_or_else(|| "refresh".into());
         self.toast = Some((true, format!("Syncing \"{label}\" via POST /api/chat...")));
         self.push_log(format!("POST /api/chat -> {label}"));
-        let rx = send_chat_prompt(self.args.server_url.clone(), prompt, studio);
+        let rx = send_chat_prompt(
+            self.args.server_url.clone(),
+            prompt,
+            studio,
+            self.args.api_token.clone(),
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(result) = rx.recv().await {
                 let _ = this.update(cx, |app, cx| match result {
@@ -300,7 +327,11 @@ impl GtmBrainDesktopApp {
 
         self.toast = Some((true, format!("Saving {summary} to /api/brain/actions...")));
         self.push_log(format!("POST /api/brain/actions -> {summary}"));
-        let rx = send_brain_action(self.args.server_url.clone(), payload);
+        let rx = send_brain_action(
+            self.args.server_url.clone(),
+            payload,
+            self.args.api_token.clone(),
+        );
         cx.spawn(async move |this, cx| {
             if let Ok(result) = rx.recv().await {
                 let _ = this.update(cx, |app, cx| match result {
