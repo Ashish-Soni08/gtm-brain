@@ -1,10 +1,12 @@
 import * as React from "react"
-import { render, screen } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { createAgent } from "@ui-sdk/react/agent"
 import { describe, expect, it } from "vitest"
 
+import { BaseDocWorkshop } from "@/components/studios/base-doc-workshop"
 import { DealHealthCockpit } from "@/components/studios/deal-health-cockpit"
 import { WarmNetworkQueue } from "@/components/studios/warm-network-queue"
+import { WorkspaceActionProvider } from "@/components/studios/workspace-action-context"
 import { planUiAgentCommand, type AgentSnapshotEntry } from "@/lib/agent-planner"
 import { getDemoBrainState } from "@/lib/demo-brain"
 
@@ -96,12 +98,6 @@ describe("createAgent UI steering and accessibility", () => {
   })
 
   it("surfaces save failure in BaseDocWorkshop instead of falsely showing Saved to brain", async () => {
-    const { fireEvent, waitFor } = await import("@testing-library/react")
-    const { BaseDocWorkshop } = await import("@/components/studios/base-doc-workshop")
-    const { WorkspaceActionProvider } = await import(
-      "@/components/studios/workspace-action-context"
-    )
-
     render(
       <WorkspaceActionProvider
         value={{

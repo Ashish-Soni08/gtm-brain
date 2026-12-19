@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { getDemoBrainState } from "@/lib/demo-brain"
+import { detectLlmProvider, getDemoBrainState } from "@/lib/demo-brain"
 import {
   buildLiveSystemPrompt,
   DEFAULT_NEBIUS_BASE_URL,
@@ -117,8 +117,7 @@ describe("live provider defaults, cloud prompt mode, and error sanitization", ()
     expect(cleanUrl).toContain("api_key=[redacted]")
   })
 
-  it("delegates detectLlmProvider to resolveLiveProvider as the single source of truth", async () => {
-    const { detectLlmProvider } = await import("@/lib/demo-brain")
+  it("delegates detectLlmProvider to resolveLiveProvider as the single source of truth", () => {
     expect(detectLlmProvider({})).toBe("demo")
     expect(
       detectLlmProvider({

@@ -1,5 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest"
 
+import { GET as getStreamLive } from "@/app/api/stream/live/route"
+import { executeStructuredBrainAction } from "@/lib/brain-actions"
 import { formatSseEvent, streamBus, type StreamBusEvent } from "@/lib/stream-bus"
 
 describe("dual-surface streamBus pub/sub, replay, and cleanup", () => {
@@ -83,9 +85,6 @@ describe("dual-surface streamBus pub/sub, replay, and cleanup", () => {
   })
 
   it("isolates SSE streams and snapshots per brainDir channel and clears snapshot on reset", async () => {
-    const { executeStructuredBrainAction } = await import("@/lib/brain-actions")
-    const { GET: getStreamLive } = await import("@/app/api/stream/live/route")
-
     const alphaEvents: StreamBusEvent[] = []
     const betaEvents: StreamBusEvent[] = []
     const demoEvents: StreamBusEvent[] = []
