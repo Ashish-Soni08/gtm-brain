@@ -33,10 +33,14 @@ export function detectStudioFromPrompt(
   }
 
   for (const acct of snapshot.accounts) {
+    const firstToken = acct.name.split(" ")[0]?.toLowerCase() ?? ""
+    const firstTokenRe = firstToken
+      ? new RegExp(`\\b${firstToken.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`)
+      : null
     if (
       lower.includes(acct.name.toLowerCase()) ||
       lower.includes(acct.id.toLowerCase()) ||
-      lower.includes(acct.name.split(" ")[0].toLowerCase())
+      (firstTokenRe !== null && firstTokenRe.test(lower))
     ) {
       if (
         lower.includes("brief") ||
@@ -45,7 +49,7 @@ export function detectStudioFromPrompt(
         lower.includes("prepare") ||
         lower.includes("tell me about") ||
         lower.includes("know about") ||
-        lower.includes("show ")
+        /\bshow\b/.test(lower)
       ) {
         return { studio: "account-brief", accountId: acct.id }
       }

@@ -104,4 +104,56 @@ describe("OpenUI spec validation and retry", () => {
       detectStudioFromPrompt("Compare Q4 pipeline vs CAC payback", snapshot).studio
     ).toBe("custom")
   })
+
+  it("enforces deterministic studio precedence and word-boundary matching in detectStudioFromPrompt", () => {
+    // Waiting on me takes precedence over account/deal keywords
+    expect(
+      detectStudioFromPrompt("What is waiting on me for the Acme deal?", snapshot)
+    ).toEqual({ studio: "waiting-on-me" })
+
+    // Word boundary prevents "slideshow" from matching "show"
+    expect(
+      detectStudioFromPrompt("Build a slideshow comparing Acme metrics", snapshot).studio
+    ).toBe("custom")
+    expect(detectStudioFromPrompt("show Acme", snapshot)).toMatchObject({
+      studio: "account-brief",
+      accountId: "acme-retail",
+    })
+
+    // Deal health risk filter extraction
+    expect(detectStudioFromPrompt("Show high risk stalled deals", snapshot)).toEqual({
+      studio: "deal-health",
+      riskFilter: "high",
+    })
+    expect(detectStudioFromPrompt("Review medium risk pipeline risk", snapshot)).toEqual({
+      studio: "deal-health",
+      riskFilter: "medium",
+    })
+
+    // Base docs slug extraction
+    expect(detectStudioFromPrompt("edit icp.md", snapshot)).toEqual({
+      studio: "base-docs",
+      docSlug: "icp",
+    })
+    expect(detectStudioFromPrompt("review our strategy base doc", snapshot)).toEqual({
+      studio: "base-docs",
+      docSlug: "strategy",
+    })
+
+    // Warm network tone extraction without self-colliding on "warm network"
+    expect(detectStudioFromPrompt("prepare warm network follow-ups", snapshot)).toEqual({
+      studio: "warm-network",
+      tone: "Concise",
+    })
+    expect(
+      detectStudioFromPrompt("write a direct follow up to reconnect", snapshot)
+    ).toEqual({
+      studio: "warm-network",
+      tone: "Direct",
+    })
+    expect(detectStudioFromPrompt("draft a warm follow-up note", snapshot)).toEqual({
+      studio: "warm-network",
+      tone: "Warm",
+    })
+  })
 })

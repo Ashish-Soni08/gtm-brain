@@ -9,7 +9,13 @@ import { join, relative, resolve, sep } from "node:path"
 
 import { recomputeCounts } from "./demo-brain"
 import { ValidationError } from "./errors"
-import type { BaseDocument, BrainSnapshot, FollowUpTone, WorkflowStep } from "./types"
+import {
+  BASE_DOC_SLUG_VALUES,
+  type BaseDocSlug,
+  type BrainSnapshot,
+  type FollowUpTone,
+  type WorkflowStep,
+} from "./types"
 
 export { ValidationError }
 
@@ -30,13 +36,7 @@ export interface BrainStateOverlay {
   updatedAt: string | null
 }
 
-export const ALLOWED_BASE_DOC_SLUGS = new Set<BaseDocument["slug"]>([
-  "strategy",
-  "icp",
-  "market",
-  "voice",
-  "offer",
-])
+export const ALLOWED_BASE_DOC_SLUGS = new Set<BaseDocSlug>(BASE_DOC_SLUG_VALUES)
 
 export const OPENUI_STATE_FILENAME = ".openui-state.json"
 
@@ -73,7 +73,7 @@ export function resetDemoOverlay(): BrainStateOverlay {
 export function validateBaseDocSlug(
   slug: string,
   baseDir?: string
-): BaseDocument["slug"] {
+): BaseDocSlug {
   if (typeof slug !== "string") {
     throw new ValidationError("Base document slug must be a string.")
   }
@@ -90,7 +90,7 @@ export function validateBaseDocSlug(
       `Invalid base document slug "${slug}": path traversal or illegal characters rejected.`
     )
   }
-  if (!ALLOWED_BASE_DOC_SLUGS.has(trimmed as BaseDocument["slug"])) {
+  if (!ALLOWED_BASE_DOC_SLUGS.has(trimmed as BaseDocSlug)) {
     throw new ValidationError(
       `Unsupported base document slug "${trimmed}". Allowed: ${Array.from(ALLOWED_BASE_DOC_SLUGS).join(", ")}.`
     )
@@ -103,7 +103,7 @@ export function validateBaseDocSlug(
       throw new ValidationError(`Resolved path for "${trimmed}" escapes base directory.`)
     }
   }
-  return trimmed as BaseDocument["slug"]
+  return trimmed as BaseDocSlug
 }
 
 export function readLocalOverlay(brainDir: string): BrainStateOverlay {

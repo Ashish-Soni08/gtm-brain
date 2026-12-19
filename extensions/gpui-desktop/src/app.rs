@@ -407,6 +407,9 @@ impl GtmBrainDesktopApp {
                     .update(cx, |r, cx| r.push_chunk(&chunk.chunk, cx));
             }
             RelayEvent::Done(done) => {
+                if let Some(st) = StudioKind::parse(&done.studio) {
+                    self.active_studio = st;
+                }
                 self.renderer.update(cx, |r, cx| r.finish_stream(cx));
                 self.toast = Some((
                     true,
@@ -826,18 +829,55 @@ impl Render for GtmBrainDesktopApp {
     }
 }
 
-fn infer_studio_from_prompt(prompt: &str) -> Option<StudioKind> {
+/// Offline-only fallback studio inference aligned with Web's `detectStudioFromPrompt` precedence
+/// (`waiting on me` -> `account brief` -> `deal health` -> `base docs` -> `warm network`).
+/// In live mode, the desktop companion trusts server-emitted `X-GTM-Studio` / SSE `studio`.
+pub fn infer_studio_from_prompt(prompt: &str) -> Option<StudioKind> {
     let lower = prompt.to_ascii_lowercase();
-    if lower.contains("deal") || lower.contains("pipeline") || lower.contains("risk") {
-        Some(StudioKind::DealHealth)
-    } else if lower.contains("account") || lower.contains("acme") || lower.contains("brief") {
-        Some(StudioKind::AccountBrief)
-    } else if lower.contains("base") || lower.contains("strategy") || lower.contains("doc") {
-        Some(StudioKind::BaseDocs)
-    } else if lower.contains("warm") || lower.contains("network") || lower.contains("follow") {
-        Some(StudioKind::WarmNetwork)
-    } else if lower.contains("waiting") || lower.contains("approval") || lower.contains("inbox") {
+    if lower.contains("waiting on me")
+        || lower.contains("waiting")
+        || lower.contains("approval")
+        || lower.contains("open question")
+        || lower.contains("todo")
+        || lower.contains("what should i do")
+        || lower.contains("inbox")
+    {
         Some(StudioKind::WaitingOnMe)
+    } else if lower.contains("account brief")
+        || lower.contains("brief me")
+        || lower.contains("account")
+        || lower.contains("brief")
+        || lower.contains("committee")
+    {
+        Some(StudioKind::AccountBrief)
+    } else if lower.contains("deal health")
+        || lower.contains("stalled")
+        || lower.contains("pipeline risk")
+        || lower.contains("meddpicc")
+        || lower.contains("deal")
+        || lower.contains("pipeline")
+        || lower.contains("risk")
+    {
+        Some(StudioKind::DealHealth)
+    } else if lower.contains("base doc")
+        || lower.contains("strategy.md")
+        || lower.contains("icp.md")
+        || lower.contains("voice.md")
+        || lower.contains("market.md")
+        || lower.contains("offer.md")
+        || lower.contains("base")
+        || lower.contains("strategy")
+        || lower.contains("doc")
+    {
+        Some(StudioKind::BaseDocs)
+    } else if lower.contains("warm network")
+        || lower.contains("warm-network")
+        || lower.contains("follow-up")
+        || lower.contains("follow up")
+        || lower.contains("reconnect")
+        || lower.contains("warm")
+    {
+        Some(StudioKind::WarmNetwork)
     } else {
         None
     }

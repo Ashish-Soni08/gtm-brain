@@ -28,6 +28,7 @@ export function BaseDocWorkshop({
   } | null>(null)
   const [drafts, setDrafts] = React.useState<Record<string, string>>({})
   const [savedSlug, setSavedSlug] = React.useState<string | null>(null)
+  const [failedSlug, setFailedSlug] = React.useState<string | null>(null)
   const selectedSlug =
     slugOverride?.forProp === activeSlug ? slugOverride.slug : activeSlug
 
@@ -39,13 +40,22 @@ export function BaseDocWorkshop({
 
   async function handleSave(doc: BaseDocument) {
     const content = drafts[doc.slug] ?? doc.content
-    if (ctx) {
-      await ctx.dispatchAction({
-        type: "save_base_doc",
-        slug: doc.slug,
-        content,
-      })
+    const ok = ctx
+      ? await ctx.dispatchAction({
+          type: "save_base_doc",
+          slug: doc.slug,
+          content,
+        })
+      : true
+    if (!ok) {
+      setSavedSlug(null)
+      setFailedSlug(doc.slug)
+      setTimeout(() => {
+        setFailedSlug((curr) => (curr === doc.slug ? null : curr))
+      }, 3200)
+      return
     }
+    setFailedSlug(null)
     setSavedSlug(doc.slug)
     setTimeout(() => {
       setSavedSlug((curr) => (curr === doc.slug ? null : curr))
@@ -75,7 +85,11 @@ export function BaseDocWorkshop({
         </div>
 
         <div className="flex items-center gap-2">
-          {isDirty ? (
+          {failedSlug === activeDoc.slug ? (
+            <Badge className="bg-editorial-rose-soft text-editorial-rose">
+              Save failed
+            </Badge>
+          ) : isDirty ? (
             <Badge className="bg-editorial-amber-soft text-editorial-amber">
               Unsaved edits
             </Badge>

@@ -23,15 +23,17 @@ import {
   recomputeCounts,
 } from "./demo-brain"
 import { ValidationError } from "./errors"
-import type {
-  AccountBrief,
-  BaseDocument,
-  BrainActionRequest,
-  BrainSnapshot,
-  FollowUpTone,
-  OpenQuestion,
-  PendingApproval,
-  WorkflowStep,
+import {
+  BASE_DOC_SLUG_VALUES,
+  type AccountBrief,
+  type BaseDocSlug,
+  type BaseDocument,
+  type BrainActionRequest,
+  type BrainSnapshot,
+  type FollowUpTone,
+  type OpenQuestion,
+  type PendingApproval,
+  type WorkflowStep,
 } from "./types"
 
 export interface LocalMemoryRecord {
@@ -49,17 +51,22 @@ export interface LocalMemoryRecord {
 
 const ALLOWED_TONES = new Set<FollowUpTone>(["Concise", "Warm", "Direct"])
 
+const BASE_DOC_META: Record<BaseDocSlug, { title: string; appliesTo: string[] }> = {
+  strategy: { title: "Strategy", appliesTo: ["planning", "deals", "proposals"] },
+  icp: { title: "ICP", appliesTo: ["prospecting", "qualification", "account briefs"] },
+  market: { title: "Market", appliesTo: ["positioning", "battlecards", "objections"] },
+  voice: { title: "Tone of voice", appliesTo: ["emails", "warm network", "copy"] },
+  offer: { title: "Offer", appliesTo: ["pricing", "proposals", "negotiations"] },
+}
+
 export const BASE_DOC_SLUGS: Array<{
-  slug: BaseDocument["slug"]
+  slug: BaseDocSlug
   title: string
   appliesTo: string[]
-}> = [
-  { slug: "strategy", title: "Strategy", appliesTo: ["planning", "deals", "proposals"] },
-  { slug: "icp", title: "ICP", appliesTo: ["prospecting", "qualification", "account briefs"] },
-  { slug: "market", title: "Market", appliesTo: ["positioning", "battlecards", "objections"] },
-  { slug: "voice", title: "Tone of voice", appliesTo: ["emails", "warm network", "copy"] },
-  { slug: "offer", title: "Offer", appliesTo: ["pricing", "proposals", "negotiations"] },
-]
+}> = BASE_DOC_SLUG_VALUES.map((slug) => ({
+  slug,
+  ...BASE_DOC_META[slug],
+}))
 
 export function detectBrainLayout(root: string): 4 | 3 | 1 | null {
   if (!root || !existsSync(root)) return null

@@ -105,5 +105,27 @@ describe("live provider defaults, cloud prompt mode, and error sanitization", ()
     expect(clean).not.toContain("th_live_abcdef1234567890")
     expect(clean).not.toContain("\n")
     expect(clean).toContain("HTTP 401 Unauthorized")
+
+    const urlLeaky = new Error(
+      "Request failed for https://api.example.com/v1/chat?api_key=superSecret999&key=otherKey42 with sk-proj-abc1234567890xyz and token AbCdEf1234567890GhIjKlMnOpQrStUvWxYz"
+    )
+    const cleanUrl = sanitizeProviderError(urlLeaky, 200)
+    expect(cleanUrl).not.toContain("superSecret999")
+    expect(cleanUrl).not.toContain("otherKey42")
+    expect(cleanUrl).not.toContain("sk-proj-abc1234567890xyz")
+    expect(cleanUrl).not.toContain("AbCdEf1234567890GhIjKlMnOpQrStUvWxYz")
+    expect(cleanUrl).toContain("api_key=[redacted]")
+  })
+
+  it("delegates detectLlmProvider to resolveLiveProvider as the single source of truth", async () => {
+    const { detectLlmProvider } = await import("@/lib/demo-brain")
+    expect(detectLlmProvider({})).toBe("demo")
+    expect(
+      detectLlmProvider({
+        THESYS_API_KEY: "th-key",
+        NEBIUS_API_KEY: "nb-key",
+        PROVIDER_PRIORITY: "nebius-token-factory,gateway",
+      })
+    ).toBe("nebius")
   })
 })

@@ -110,8 +110,18 @@ export interface AcquisitionMetric {
   winRatePct: number
 }
 
+export const BASE_DOC_SLUG_VALUES = [
+  "strategy",
+  "icp",
+  "market",
+  "voice",
+  "offer",
+] as const
+
+export type BaseDocSlug = (typeof BASE_DOC_SLUG_VALUES)[number]
+
 export interface BaseDocument {
-  slug: "strategy" | "icp" | "market" | "voice" | "offer"
+  slug: BaseDocSlug
   title: string
   filePath: string
   appliesTo: string[]

@@ -7,31 +7,49 @@ import {
   sanitizeProviderError,
   type LiveProviderConfig,
 } from "@/lib/live-providers"
-import { guardApiRequest } from "@/lib/request-guard"
 import {
   buildProgramForStudio,
   detectStudioFromPrompt,
 } from "@/lib/openui-programs"
 import { validateWithSingleRetry } from "@/lib/openui-validator"
-import { streamBus } from "@/lib/stream-bus"
-import type { WorkspaceStudioId } from "@/lib/types"
+import { guardApiRequest } from "@/lib/request-guard"
+import { resolveStreamChannel, streamBus } from "@/lib/stream-bus"
+import type { BaseDocSlug, WorkspaceStudioId } from "@/lib/types"
+
+const LLM_FETCH_TIMEOUT_MS = 60_000
 
 async function callOpenAICompatible(
   provider: LiveProviderConfig,
-  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>
+  messages: Array<{ role: "system" | "user" | "assistant"; content: string }>,
+  requestSignal?: AbortSignal
 ): Promise<string> {
-  const response = await fetch(`${provider.baseUrl}/chat/completions`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${provider.apiKey}`,
-    },
-    body: JSON.stringify({
-      model: provider.model,
-      temperature: 0.1,
-      messages,
-    }),
-  })
+  const timeoutSignal = AbortSignal.timeout(LLM_FETCH_TIMEOUT_MS)
+  const signal =
+    requestSignal && typeof AbortSignal.any === "function"
+      ? AbortSignal.any([requestSignal, timeoutSignal])
+      : timeoutSignal
+
+  let response: Response
+  try {
+    response = await fetch(`${provider.baseUrl}/chat/completions`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${provider.apiKey}`,
+      },
+      body: JSON.stringify({
+        model: provider.model,
+        temperature: 0.1,
+        messages,
+      }),
+      signal,
+    })
+  } catch (err) {
+    if (timeoutSignal.aborted) {
+      throw new Error(`Provider ${provider.name} request timed out after 60s.`)
+    }
+    throw err
+  }
 
   if (!response.ok) {
     const errText = await response.text().catch(() => "")
@@ -54,48 +72,71 @@ function streamOpenUIText(
     retried: boolean
     usedFallback: boolean
     error?: string | null
+    channel: string
+    signal?: AbortSignal
   }
 ): Response {
   const encoder = new TextEncoder()
   const lines = code.split("\n")
   const streamId = `stream-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   const startedAt = new Date().toISOString()
+  let cancelled = false
 
   const stream = new ReadableStream({
-    async start(controller) {
-      streamBus.emitStart({
-        id: streamId,
-        prompt: meta.prompt,
-        studio: meta.studio,
-        provider: meta.provider,
-        model: meta.model ?? null,
-        timestamp: startedAt,
-      })
+    start(controller) {
+      streamBus.emitStart(
+        {
+          id: streamId,
+          prompt: meta.prompt,
+          studio: meta.studio,
+          provider: meta.provider,
+          model: meta.model ?? null,
+          timestamp: startedAt,
+        },
+        meta.channel
+      )
 
       let totalBytes = 0
-      for (let i = 0; i < lines.length; i += 1) {
-        const chunk = i === lines.length - 1 ? lines[i] : `${lines[i]}\n`
-        const bytes = encoder.encode(chunk)
-        totalBytes += bytes.byteLength
-        streamBus.emitChunk({ id: streamId, chunk })
-        controller.enqueue(bytes)
-        if (lines.length > 1) {
-          await new Promise((r) => setTimeout(r, 12))
+      try {
+        for (let i = 0; i < lines.length; i += 1) {
+          if (cancelled || meta.signal?.aborted) {
+            break
+          }
+          const chunk = i === lines.length - 1 ? lines[i] : `${lines[i]}\n`
+          const bytes = encoder.encode(chunk)
+          totalBytes += bytes.byteLength
+          streamBus.emitChunk({ id: streamId, chunk }, meta.channel)
+          try {
+            controller.enqueue(bytes)
+          } catch {
+            cancelled = true
+            break
+          }
+        }
+      } finally {
+        streamBus.emitDone(
+          {
+            id: streamId,
+            studio: meta.studio,
+            provider: meta.provider,
+            model: meta.model ?? null,
+            retried: meta.retried,
+            usedFallback: meta.usedFallback,
+            totalBytes,
+            timestamp: new Date().toISOString(),
+          },
+          meta.channel
+        )
+        try {
+          controller.close()
+        } catch {
+          // Stream may already be closed or cancelled
         }
       }
+    },
 
-      streamBus.emitDone({
-        id: streamId,
-        studio: meta.studio,
-        provider: meta.provider,
-        model: meta.model ?? null,
-        retried: meta.retried,
-        usedFallback: meta.usedFallback,
-        totalBytes,
-        timestamp: new Date().toISOString(),
-      })
-
-      controller.close()
+    cancel() {
+      cancelled = true
     },
   })
 
@@ -126,7 +167,7 @@ export async function POST(request: Request) {
     prompt?: string
     studio?: WorkspaceStudioId
     accountId?: string
-    docSlug?: "strategy" | "icp" | "market" | "voice" | "offer"
+    docSlug?: BaseDocSlug
     brainDir?: string | null
     mode?: "demo" | "local"
     preferDemoStream?: boolean
@@ -147,6 +188,7 @@ export async function POST(request: Request) {
     brainDir: validatedDir,
     forceDemo: body.mode === "demo",
   })
+  const channel = resolveStreamChannel(snapshot.brainDir)
 
   const prompt = (body.prompt ?? "").trim()
   const inferred = body.studio
@@ -173,29 +215,39 @@ export async function POST(request: Request) {
       provider: "demo",
       retried: false,
       usedFallback: false,
+      channel,
+      signal: request.signal,
     })
   }
 
   try {
     const systemPrompt = buildLiveSystemPrompt(snapshot, provider.name)
-    const initialCode = await callOpenAICompatible(provider, [
-      { role: "system", content: systemPrompt },
-      { role: "user", content: prompt },
-    ])
+    const initialCode = await callOpenAICompatible(
+      provider,
+      [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: prompt },
+      ],
+      request.signal
+    )
 
     const validated = await validateWithSingleRetry({
       initialCode,
       fallbackCode: deterministicProgram,
       retry: async (errors, badCode) =>
-        callOpenAICompatible(provider, [
-          { role: "system", content: systemPrompt },
-          { role: "user", content: prompt },
-          { role: "assistant", content: badCode },
-          {
-            role: "user",
-            content: `Your openui-lang had validation errors:\n- ${errors.join("\n- ")}\nReturn ONLY the corrected valid openui-lang program starting with statements ending in root = Col([...]).`,
-          },
-        ]),
+        callOpenAICompatible(
+          provider,
+          [
+            { role: "system", content: systemPrompt },
+            { role: "user", content: prompt },
+            { role: "assistant", content: badCode },
+            {
+              role: "user",
+              content: `Your openui-lang had validation errors:\n- ${errors.join("\n- ")}\nReturn ONLY the corrected valid openui-lang program starting with statements ending in root = Col([...]).`,
+            },
+          ],
+          request.signal
+        ),
     })
 
     return streamOpenUIText(validated.code, {
@@ -208,6 +260,8 @@ export async function POST(request: Request) {
       error: validated.usedFallback
         ? `Validation fallback (${provider.name}): ${validated.errors[0] ?? "Invalid OpenUI Lang output"}`
         : null,
+      channel,
+      signal: request.signal,
     })
   } catch (err) {
     return streamOpenUIText(deterministicProgram, {
@@ -218,6 +272,8 @@ export async function POST(request: Request) {
       retried: false,
       usedFallback: true,
       error: sanitizeProviderError(err, 200),
+      channel,
+      signal: request.signal,
     })
   }
 }

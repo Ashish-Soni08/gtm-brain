@@ -7,7 +7,7 @@ export interface WorkspaceActionContextValue {
   snapshot: BrainSnapshot
   busyAction: string | null
   lastNotice: string | null
-  dispatchAction: (action: BrainActionRequest) => Promise<void>
+  dispatchAction: (action: BrainActionRequest) => Promise<boolean>
   openPrompt: (prompt: string) => void
 }
 

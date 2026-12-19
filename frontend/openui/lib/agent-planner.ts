@@ -39,9 +39,51 @@ function findEntry(
   })
 }
 
+function deriveAccountCandidates(
+  snapshot: AgentSnapshotEntry[],
+  accountNames?: string[]
+): string[] {
+  const candidates: string[] = []
+  const seen = new Set<string>()
+  const add = (raw?: string) => {
+    const trimmed = (raw ?? "").trim()
+    if (!trimmed) return
+    const key = norm(trimmed)
+    if (!key || seen.has(key)) return
+    seen.add(key)
+    candidates.push(trimmed)
+  }
+
+  for (const name of accountNames ?? []) {
+    add(name)
+  }
+
+  const selector = findEntry(snapshot, "account selector")
+  for (const item of selector?.items ?? []) {
+    add(typeof item === "string" ? item : item.label ?? item.value)
+  }
+
+  for (const entry of snapshot) {
+    if (entry.offPage || entry.component !== "button") continue
+    const rawLabel = (entry.label ?? "").trim()
+    const match = rawLabel.match(/^open\s+(.+)$/i)
+    if (!match) continue
+    const target = match[1].trim()
+    if (
+      /^(waiting on me|account brief|deal health|base docs|warm network)$/i.test(target)
+    ) {
+      continue
+    }
+    add(target)
+  }
+
+  return candidates
+}
+
 export function planUiAgentCommand(
   command: string,
-  snapshot: AgentSnapshotEntry[]
+  snapshot: AgentSnapshotEntry[],
+  accountNames?: string[]
 ): AgentPlanResult {
   const text = norm(command)
   if (!text) {
@@ -221,16 +263,17 @@ export function planUiAgentCommand(
   }
 
   // 6. Account switcher (Select or sidebar account jump)
-  const knownAccounts = [
-    "Acme Retail",
-    "Bergstrom Industrial",
-    "Northwind Logistics",
-    "Kestrel Health Systems",
-    "Veldhoven Freight",
-  ]
-  const matchedAccount = knownAccounts.find(
-    (name) => text.includes(norm(name)) || text.includes(norm(name.split(" ")[0]))
-  )
+  const knownAccounts = deriveAccountCandidates(snapshot, accountNames)
+  const matchedAccount = knownAccounts.find((name) => {
+    const full = norm(name)
+    const first = norm(name.split(" ")[0] ?? "")
+    if (full && text.includes(full)) return true
+    if (first && first.length >= 3) {
+      const re = new RegExp(`\\b${first.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`)
+      return re.test(text)
+    }
+    return false
+  })
   if (matchedAccount) {
     const selector = findEntry(snapshot, "account selector")
     if (selector) {

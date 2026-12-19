@@ -6,35 +6,18 @@ import {
   writeCanonicalBaseDoc,
 } from "./brain-adapter"
 import {
-  ALLOWED_BASE_DOC_SLUGS,
-  applyOverlayToSnapshot,
   getDemoOverlay,
-  OPENUI_STATE_FILENAME,
   readLocalOverlay,
   resetDemoOverlay,
   validateBaseDocSlug,
-  ValidationError,
   writeLocalOverlayAtomic,
   type ApprovalDecision,
   type BrainStateOverlay,
 } from "./brain-overlay"
 import { resetDemoBrainState } from "./demo-brain"
-import { streamBus } from "./stream-bus"
+import { ValidationError } from "./errors"
+import { DEMO_STREAM_CHANNEL, resolveStreamChannel, streamBus } from "./stream-bus"
 import type { BrainSnapshot, FollowUpTone } from "./types"
-
-export {
-  ALLOWED_BASE_DOC_SLUGS,
-  applyOverlayToSnapshot,
-  getDemoOverlay,
-  OPENUI_STATE_FILENAME,
-  readLocalOverlay,
-  resetDemoOverlay,
-  validateBaseDocSlug,
-  ValidationError,
-  writeLocalOverlayAtomic,
-  type ApprovalDecision,
-  type BrainStateOverlay,
-}
 
 const ALLOWED_DECISIONS = new Set<ApprovalDecision>(["approved", "deferred", "dismissed"])
 const ALLOWED_TONES = new Set<FollowUpTone>(["Concise", "Warm", "Direct"])
@@ -86,6 +69,45 @@ export type StructuredBrainAction =
   | {
       type: "demo.reset"
     }
+
+const globalForLocks = globalThis as unknown as {
+  __gtmBrainOverlayLocks?: Map<string, Promise<void>>
+}
+
+function getOverlayLockMap(): Map<string, Promise<void>> {
+  if (!globalForLocks.__gtmBrainOverlayLocks) {
+    globalForLocks.__gtmBrainOverlayLocks = new Map<string, Promise<void>>()
+  }
+  return globalForLocks.__gtmBrainOverlayLocks
+}
+
+/**
+ * Serialize overlay read-modify-write mutations per brain root key so concurrent
+ * requests from Web and GPUI mirrors never clobber each other's updates.
+ */
+export async function withBrainOverlayLock<T>(
+  lockKey: string,
+  task: () => Promise<T> | T
+): Promise<T> {
+  const locks = getOverlayLockMap()
+  const previous = locks.get(lockKey) ?? Promise.resolve()
+  let release!: () => void
+  const current = new Promise<void>((resolveLock) => {
+    release = resolveLock
+  })
+  const tail = previous.then(() => current)
+  locks.set(lockKey, tail)
+
+  await previous
+  try {
+    return await task()
+  } finally {
+    release()
+    if (locks.get(lockKey) === tail) {
+      locks.delete(lockKey)
+    }
+  }
+}
 
 function requireNonEmptyString(value: unknown, fieldName: string): string {
   if (typeof value !== "string" || !value.trim()) {
@@ -268,14 +290,18 @@ export function executeStructuredBrainAction(action: StructuredBrainAction): {
   if (action.type === "demo.reset") {
     resetDemoOverlay()
     resetDemoBrainState()
+    streamBus.clearLatestSnapshot(DEMO_STREAM_CHANNEL)
     const snapshot = loadBrainSnapshot({ forceDemo: true })
     const message = "Demo Brain reset to initial snapshot."
-    streamBus.emitBrainUpdated({
-      actionType: action.type,
-      message,
-      updatedAt: nowIso,
-      counts: snapshot.counts,
-    })
+    streamBus.emitBrainUpdated(
+      {
+        actionType: action.type,
+        message,
+        updatedAt: nowIso,
+        counts: snapshot.counts,
+      },
+      DEMO_STREAM_CHANNEL
+    )
     return { ok: true, message, snapshot }
   }
 
@@ -506,12 +532,34 @@ export function executeStructuredBrainAction(action: StructuredBrainAction): {
     ? loadBrainSnapshot({ brainDir: localRoot })
     : loadBrainSnapshot({ forceDemo: true })
 
-  streamBus.emitBrainUpdated({
-    actionType: action.type,
-    message,
-    updatedAt: nowIso,
-    counts: snapshot.counts,
-  })
+  streamBus.emitBrainUpdated(
+    {
+      actionType: action.type,
+      message,
+      updatedAt: nowIso,
+      counts: snapshot.counts,
+    },
+    resolveStreamChannel(snapshot.brainDir)
+  )
 
   return { ok: true, message, snapshot }
+}
+
+export async function executeStructuredBrainActionSerialized(
+  action: StructuredBrainAction
+): Promise<{
+  ok: boolean
+  message: string
+  snapshot: BrainSnapshot
+}> {
+  if (!action || typeof action !== "object" || typeof action.type !== "string") {
+    throw new ValidationError("Missing action type.")
+  }
+  const explicitDir =
+    action.type === "demo.reset" ? undefined : "brainDir" in action ? action.brainDir : undefined
+  const lockKey =
+    action.type === "demo.reset"
+      ? DEMO_STREAM_CHANNEL
+      : resolveStreamChannel(resolveValidatedBrainDir(explicitDir))
+  return withBrainOverlayLock(lockKey, () => executeStructuredBrainAction(action))
 }

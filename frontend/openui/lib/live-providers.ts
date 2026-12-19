@@ -160,7 +160,13 @@ export function sanitizeProviderError(error: unknown, maxLength = 200): string {
   const cleaned = raw
     .replace(/Bearer\s+[A-Za-z0-9._\-/+]+=*/gi, "Bearer [redacted]")
     .replace(/Authorization\s*:\s*[^\s,;]+/gi, "Authorization: [redacted]")
-    .replace(/\b(?:sk|th|nebius|key)[-_][A-Za-z0-9._\-]{8,}/gi, "[redacted-key]")
+    .replace(/([?&](?:api[_-]?key|key|access_token|token)=)[^&\s"'`]+/gi, "$1[redacted]")
+    .replace(/\b((?:api[_-]?key|access_token)\s*[=:]\s*)[^\s,;'"`]+/gi, "$1[redacted]")
+    .replace(/\b(?:sk-proj|sk|th|nebius|key)[-_][A-Za-z0-9._\-]{8,}/gi, "[redacted-key]")
+    .replace(
+      /\b(?=[A-Za-z0-9_+/=-]*[A-Za-z])(?=[A-Za-z0-9_+/=-]*[0-9])[A-Za-z0-9_+/=-]{28,}\b/g,
+      "[redacted-token]"
+    )
     .replace(/[\r\n\t]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()

@@ -1,9 +1,9 @@
 use gpui_openui::{ComponentRegistry, DesignSystemId, OpenUIComponentProps, OpenUIRuntime, Value};
 use gtm_brain_gpui::actions::{BrainActionPayload, noop_action_dispatcher};
-use gtm_brain_gpui::app::DesktopCliArgs;
+use gtm_brain_gpui::app::{DesktopCliArgs, infer_studio_from_prompt};
 use gtm_brain_gpui::offline::{StudioKind, offline_program};
 use gtm_brain_gpui::relay::{
-    RelayEvent, bearer_header_value, normalize_server_url, parse_sse_frame,
+    RelayEvent, bearer_header_value, drain_bounded, normalize_server_url, parse_sse_frame,
 };
 use gtm_brain_gpui::studios::{
     AccountBriefStudioProps, BaseDocWorkshopProps, CaptionProps, ChartProps,
@@ -262,4 +262,34 @@ fn api_token_config_and_bearer_header_work() {
 
     let empty_env = DesktopCliArgs::parse_from_with_env(&[], Some("   "));
     assert_eq!(empty_env.api_token, None);
+}
+
+#[test]
+fn offline_studio_inference_matches_web_precedence_and_drain_is_bounded() {
+    // Waiting on me takes precedence over account/deal keywords (matches Web detectStudioFromPrompt)
+    assert_eq!(
+        infer_studio_from_prompt("waiting on me for the Acme deal"),
+        Some(StudioKind::WaitingOnMe)
+    );
+    assert_eq!(
+        infer_studio_from_prompt("brief me on Acme Retail"),
+        Some(StudioKind::AccountBrief)
+    );
+    assert_eq!(
+        infer_studio_from_prompt("show Q4 deal health"),
+        Some(StudioKind::DealHealth)
+    );
+    assert_eq!(
+        infer_studio_from_prompt("edit strategy.md"),
+        Some(StudioKind::BaseDocs)
+    );
+    assert_eq!(
+        infer_studio_from_prompt("prepare warm-network follow-ups"),
+        Some(StudioKind::WarmNetwork)
+    );
+
+    // drain_bounded stops strictly at max_bytes even on larger streams
+    let payload = vec![b'x'; 4096];
+    let drained = drain_bounded(payload.as_slice(), 1024).expect("bounded drain");
+    assert_eq!(drained, 1024);
 }
